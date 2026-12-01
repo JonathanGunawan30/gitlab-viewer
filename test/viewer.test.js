@@ -68,6 +68,21 @@ describe('Markdown Sanitization & XSS Prevention', () => {
     assert.match(clean, /<code>code<\/code>/);
     assert.match(clean, /<li>item 1<\/li>/);
   });
+
+  test('strips unsafe CSS styles on span while allowing safe text styles', () => {
+    const md = '<span style="position:fixed;inset:0;background:url(https://evil.com/px);color:#ff0000">Alert</span>';
+    const clean = renderMarkdown(md);
+    assert.doesNotMatch(clean, /position/i);
+    assert.doesNotMatch(clean, /background\s*:/i);
+    assert.doesNotMatch(clean, /evil\.com/i);
+    assert.match(clean, /color:#ff0000/i);
+  });
+
+  test('does not rewrite protocol-relative image URLs as GitLab origin assets', () => {
+    const md = '![External](//cdn.example.com/pic.png)';
+    const clean = renderMarkdown(md, 'https://gitlab.example.com/org/project/-/merge_requests/42');
+    assert.doesNotMatch(clean, /gitlab\.example\.com/);
+  });
 });
 
 describe('parseGitLabInput', () => {
@@ -96,6 +111,26 @@ describe('parseGitLabInput', () => {
   test('throws descriptive error on invalid input', () => {
     assert.throws(() => parseGitLabInput(''), /Please provide a valid/);
     assert.throws(() => parseGitLabInput('https://google.com'), /Could not recognize a GitLab Merge Request/);
+    assert.throws(() => parseGitLabInput('org/backend#12'), /refers to a GitLab Issue/);
+    assert.throws(() => parseGitLabInput('https://gitlab.com/org/repo/-/merge_requests/0'), /Invalid Merge Request IID/);
+  });
+
+  test('parses subpath GitLab URL when defaultHost includes relative root', () => {
+    const parsed = parseGitLabInput(
+      'https://company.com/gitlab/org/repo/-/merge_requests/77',
+      'https://company.com/gitlab'
+    );
+    assert.equal(parsed.host, 'https://company.com/gitlab');
+    assert.equal(parsed.projectPath, 'org/repo');
+    assert.equal(parsed.projectEncoded, 'org%2Frepo');
+    assert.equal(parsed.mrIid, 77);
+  });
+
+  test('parses host:port MR URL without scheme', () => {
+    const parsed = parseGitLabInput('localhost:8080/org/repo/-/merge_requests/5');
+    assert.equal(parsed.host, 'http://localhost:8080');
+    assert.equal(parsed.projectPath, 'org/repo');
+    assert.equal(parsed.mrIid, 5);
   });
 });
 
@@ -151,6 +186,77 @@ index 1111111..2222222 100644
     assert.equal(stats.totalFiles, 1);
     assert.equal(stats.totalAdditions, 2);
     assert.equal(stats.totalDeletions, 1);
+  });
+
+  test('resolves deleted file name to oldName instead of /dev/null', () => {
+    const rawDiff = `diff --git a/assets/old-logo.png b/assets/old-logo.png
+deleted file mode 100644
+--- a/assets/old-logo.png
++++ /dev/null
+Binary files a/assets/old-logo.png and /dev/null differ
+`;
+    const stats = calculateStats(rawDiff);
+    assert.equal(stats.totalFiles, 1);
+    assert.equal(stats.files[0].status, 'D');
+    assert.equal(stats.files[0].name, 'assets/old-logo.png');
+
+    const fallbackStats = calculateStats('', [
+      { deleted_file: true, old_path: 'src/legacy.js', new_path: '/dev/null' }
+    ]);
+    assert.equal(fallbackStats.files[0].name, 'src/legacy.js');
+  });
+
+  test('sanitizes unsafe mr.web_url and renders discussion metadata and warnings', () => {
+    const html = generateViewerHtml({
+      mr: {
+        iid: 20,
+        title: 'Security & Discussions',
+        state: 'opened',
+        web_url: 'javascript:alert(1)',
+        source_branch: 'feat/sec',
+        target_branch: 'main'
+      },
+      rawDiff: '',
+      changes: [],
+      hasOverflow: true,
+      hasPartialDiscussions: true,
+      skippedImageCount: 3,
+      discussions: [
+        {
+          id: 'd1',
+          notes: [{
+            id: 'n1',
+            author: { name: 'Alice', username: 'alice', avatar_url: 'https://gitlab.com/alice.png' },
+            body: 'Please check line 10',
+            created_at: '2026-01-01T00:00:00Z',
+            resolvable: true,
+            resolved: false,
+            system: false,
+            position: { new_path: 'src/app.js', new_line: 10 }
+          }]
+        },
+        {
+          id: 'd2',
+          notes: [{
+            id: 'n2',
+            author: { name: 'System', username: 'bot' },
+            body: 'marked as draft',
+            created_at: '2026-01-01T01:00:00Z',
+            resolvable: false,
+            resolved: false,
+            system: true
+          }]
+        }
+      ]
+    });
+
+    assert.doesNotMatch(html, /href="javascript:/i);
+    assert.match(html, /src\/app\.js:10/);
+    assert.match(html, /! Unresolved/);
+    assert.match(html, /Unresolved \(1\)/);
+    assert.match(html, /Hide system notes/);
+    assert.match(html, /truncated or collapsed/);
+    assert.match(html, /3 image preview\(s\) were skipped/);
   });
 
   test('generates HTML containing draft badge when mr is draft', () => {
@@ -324,6 +430,26 @@ describe('resolveMergeabilityStatus', () => {
       'Blocked: Custom Policy Gate'
     );
 
+    assert.deepEqual(
+      resolveMergeabilityStatus({ state: 'opened', detailed_merge_status: 'preparing' }),
+      {
+        status: 'preparing',
+        tone: 'checking',
+        label: 'Preparing Mergeability',
+        title: 'GitLab is preparing mergeability checks for this merge request'
+      }
+    );
+
+    assert.equal(
+      resolveMergeabilityStatus({ state: 'opened', detailed_merge_status: 'locked_paths' })?.tone,
+      'blocked'
+    );
+
+    assert.equal(
+      resolveMergeabilityStatus({ state: 'opened', draft: true, detailed_merge_status: 'mergeable' })?.status,
+      'draft_status'
+    );
+
     assert.equal(resolveMergeabilityStatus({ state: 'opened' }), null);
     assert.equal(resolveMergeabilityStatus({ state: 'merged', detailed_merge_status: 'mergeable' }), null);
   });
@@ -411,6 +537,38 @@ describe('GitLab API Client & Pagination', () => {
     const res = await fetchAllDiscussions(mockClient, 'https://gitlab.com/api/v4/projects/1/merge_requests/1');
     assert.equal(res.discussions.length, 1);
     assert.equal(res.hasPartialDiscussions, true);
+  });
+
+  test('fetchAllDiscussions flags hasPartialDiscussions even when page 1 fails', async () => {
+    const mockClient = {
+      get: async () => {
+        throw new Error('500 Internal Server Error');
+      }
+    };
+
+    const res = await fetchAllDiscussions(mockClient, 'https://gitlab.com/api/v4/projects/1/merge_requests/1');
+    assert.equal(res.discussions.length, 0);
+    assert.equal(res.hasPartialDiscussions, true);
+  });
+
+  test('fetchDiffsData does not false-positive overflow on code containing "diff too large" and throws if all endpoints fail', async () => {
+    const codeClient = {
+      get: async () => ({
+        data: 'diff --git a/a.js b/a.js\n+const msg = "diff too large";\n'
+      })
+    };
+    const okRes = await fetchDiffsData(codeClient, 'https://gitlab.com/api/v4/projects/1/merge_requests/1', {});
+    assert.equal(okRes.hasOverflow, false);
+
+    const failingClient = {
+      get: async () => {
+        throw new Error('503 Service Unavailable');
+      }
+    };
+    await assert.rejects(
+      () => fetchDiffsData(failingClient, 'https://gitlab.com/api/v4/projects/1/merge_requests/1', {}),
+      /Failed to fetch merge request diffs/
+    );
   });
 });
 
@@ -521,6 +679,232 @@ describe('Image Diffs & Asset Embedding', () => {
     assert.match(embedded, /!\[My Screenshot\]\(data:image\/png;base64,/);
     assert.match(embedded, /<img src="data:image\/png;base64,/);
     assert.doesNotMatch(embedded, /\/uploads\/abc1234\/test-upload\.png/);
+  });
+
+  test('fetchRawFile rejects HTML login pages and uses extension MIME fallback for generic content types', async () => {
+    const htmlClient = {
+      get: async () => ({
+        data: Buffer.from('<html><body>Login</body></html>'),
+        headers: { 'content-type': 'text/html; charset=utf-8' }
+      })
+    };
+    const rejected = await fetchRawFile(htmlClient, 'https://gitlab.com', '1', 'logo.png', 'main');
+    assert.equal(rejected, null);
+
+    const svgClient = {
+      get: async () => ({
+        data: Buffer.from('<svg></svg>'),
+        headers: { 'content-type': 'text/plain; charset=utf-8' }
+      })
+    };
+    const svgUri = await fetchRawFile(svgClient, 'https://gitlab.com', '1', 'icon.svg', 'main');
+    assert.match(svgUri, /^data:image\/svg\+xml;base64,/);
+  });
+
+  test('fetchRawFile detects Git LFS pointers, retries with lfs=true, and falls back to tree+blob on 404/WAF 403', async () => {
+    const lfsOnlyClient = {
+      get: async () => ({
+        data: Buffer.from('version https://git-lfs.github.com/spec/v1\noid sha256:abc123\nsize 1024\n'),
+        headers: { 'content-type': 'text/plain' }
+      })
+    };
+    const lfsResult = await fetchRawFile(lfsOnlyClient, 'https://gitlab.com', '1', 'logo.png', 'main');
+    assert.equal(lfsResult, null);
+
+    const lfsResolvedClient = {
+      get: async (url, opts) => {
+        if (opts.params?.lfs === true) {
+          return {
+            data: Buffer.from('real-lfs-png'),
+            headers: { 'content-type': 'image/png' }
+          };
+        }
+        return {
+          data: Buffer.from('version https://git-lfs.github.com/spec/v1\noid sha256:abc123\nsize 1024\n'),
+          headers: { 'content-type': 'text/plain' }
+        };
+      }
+    };
+    const lfsResolved = await fetchRawFile(lfsResolvedClient, 'https://gitlab.com', '1', 'logo.png', 'main');
+    assert.match(lfsResolved, /^data:image\/png;base64,/);
+    assert.equal(Buffer.from(lfsResolved.split(',')[1], 'base64').toString(), 'real-lfs-png');
+
+    const treeFallbackClient = {
+      get: async (url, opts) => {
+        if (url.includes('/repository/files/')) {
+          const err = new Error('404');
+          err.response = { status: 404 };
+          throw err;
+        }
+        if (url.endsWith('/repository/tree')) {
+          assert.equal(opts.params.path, 'public/image/icon/pradipa');
+          return {
+            data: [{ id: 'blobsha40chars00000000000000000000000000', name: 'letterhead-left-mark.png', type: 'blob' }],
+            headers: {}
+          };
+        }
+        if (url.endsWith('/repository/blobs/blobsha40chars00000000000000000000000000/raw')) {
+          return {
+            data: Buffer.from('real-png-from-blob'),
+            headers: { 'content-type': 'image/png' }
+          };
+        }
+        throw new Error('Unexpected URL: ' + url);
+      }
+    };
+
+    const blobUri = await fetchRawFile(
+      treeFallbackClient,
+      'https://gitlab.com',
+      '1',
+      'public/image/icon/pradipa/letterhead-left-mark.png',
+      'main'
+    );
+    assert.match(blobUri, /^data:image\/png;base64,/);
+    assert.equal(Buffer.from(blobUri.split(',')[1], 'base64').toString(), 'real-png-from-blob');
+  });
+
+  test('fetchImageDiffs falls back to merge_commit_sha and surfaces diagnostic error on failure', async () => {
+    const mergedClient = {
+      get: async (url, opts) => {
+        if (opts.params?.ref === 'merge-sha-999') {
+          return {
+            data: Buffer.from('merged-png-bytes'),
+            headers: { 'content-type': 'image/png' }
+          };
+        }
+        const err = new Error('404');
+        err.response = { status: 404 };
+        throw err;
+      }
+    };
+
+    const mergedDiffs = await fetchImageDiffs(
+      mergedClient,
+      'https://gitlab.com',
+      'org%2Frepo',
+      {
+        state: 'merged',
+        diff_refs: { head_sha: 'deleted-branch-sha' },
+        merge_commit_sha: 'merge-sha-999',
+        source_project_id: 99,
+        target_project_id: 10
+      },
+      [{ name: 'logo.png', status: 'A', newName: 'logo.png' }]
+    );
+    assert.match(mergedDiffs['logo.png'].afterUrl, /^data:image\/png;base64,/);
+
+    const forbiddenClient = {
+      get: async () => {
+        const err = new Error('403');
+        err.response = {
+          status: 403,
+          data: Buffer.from(JSON.stringify({
+            error: 'insufficient_granular_scope',
+            error_description: 'Access denied: This operation requires [Repository: Read].'
+          }))
+        };
+        throw err;
+      }
+    };
+
+    const forbiddenDiffs = await fetchImageDiffs(
+      forbiddenClient,
+      'https://gitlab.com',
+      '10',
+      { diff_refs: { head_sha: 'h1' } },
+      [{ name: 'logo.png', status: 'A', newName: 'logo.png' }]
+    );
+    assert.equal(forbiddenDiffs['logo.png'].afterUrl, null);
+    assert.match(forbiddenDiffs['logo.png'].afterError, /HTTP 403 Forbidden/);
+    assert.match(forbiddenDiffs['logo.png'].afterError, /insufficient_granular_scope/);
+    assert.match(forbiddenDiffs['logo.png'].afterError, /Repository: Read/);
+  });
+
+  test('fetchImageDiffs fetches deleted image previews using calculateStats output', async () => {
+    const rawDiff = `diff --git a/old-icon.png b/old-icon.png
+deleted file mode 100644
+--- a/old-icon.png
++++ /dev/null
+Binary files a/old-icon.png and /dev/null differ
+`;
+    const stats = calculateStats(rawDiff);
+    const mockClient = {
+      get: async (url) => {
+        if (url.includes('old-icon%2Epng')) {
+          return {
+            data: Buffer.from('deleted-png-bytes'),
+            headers: { 'content-type': 'image/png' }
+          };
+        }
+        throw new Error('Unexpected URL: ' + url);
+      }
+    };
+
+    const diffs = await fetchImageDiffs(
+      mockClient,
+      'https://gitlab.com',
+      '10',
+      { diff_refs: { head_sha: 'h1', base_sha: 'b1' } },
+      stats.files
+    );
+    assert.ok(diffs['old-icon.png']);
+    assert.match(diffs['old-icon.png'].beforeUrl, /^data:image\/png;base64,/);
+  });
+
+  test('embedMarkdownImages protects token on prefix-spoofed hosts, skips code blocks & HTML responses, and shares cache', async () => {
+    const calls = [];
+    const mockClient = {
+      get: async (url, opts) => {
+        calls.push({ url, headers: opts.headers });
+        if (url === 'https://gitlab.com.evil.com/steal.png') {
+          return {
+            data: Buffer.from('evil'),
+            headers: { 'content-type': 'image/png' }
+          };
+        }
+        if (url.includes('login-redirect.png')) {
+          return {
+            data: Buffer.from('<html>Sign in</html>'),
+            headers: { 'content-type': 'text/html' }
+          };
+        }
+        return {
+          data: Buffer.from('ok-img'),
+          headers: { 'content-type': 'image/png' }
+        };
+      }
+    };
+
+    const md = [
+      '![Evil](https://gitlab.com.evil.com/steal.png)',
+      '![Login](https://gitlab.com/org/repo/uploads/1/login-redirect.png)',
+      '![Valid](/uploads/1/a.png)',
+      '[Link](/uploads/1/a.png)',
+      '`![Code](/uploads/1/a.png)`',
+      '```md\n![Fenced](/uploads/1/b.png)\n```'
+    ].join('\n');
+
+    const cache = new Map();
+    const result = await embedMarkdownImages(mockClient, 'https://gitlab.com', 'org%2Frepo', md, undefined, cache);
+
+    const evilCall = calls.find(c => c.url === 'https://gitlab.com.evil.com/steal.png');
+    assert.ok(evilCall);
+    assert.equal(evilCall.headers?.['PRIVATE-TOKEN'], undefined);
+    assert.ok('PRIVATE-TOKEN' in (evilCall.headers || {}));
+
+    // HTML response must NOT replace original URL
+    assert.match(result, /!\[Login\]\(https:\/\/gitlab\.com\/org\/repo\/uploads\/1\/login-redirect\.png\)/);
+    // Valid image replaced, but link, inline code, and fenced code untouched
+    assert.match(result, /!\[Valid\]\(data:image\/png;base64,/);
+    assert.match(result, /\[Link\]\(\/uploads\/1\/a\.png\)/);
+    assert.match(result, /`!\[Code\]\(\/uploads\/1\/a\.png\)`/);
+    assert.match(result, /!\[Fenced\]\(\/uploads\/1\/b\.png\)/);
+
+    // Calling again with same cache makes zero additional requests for a.png
+    const countBefore = calls.length;
+    await embedMarkdownImages(mockClient, 'https://gitlab.com', 'org%2Frepo', '![Valid2](/uploads/1/a.png)', undefined, cache);
+    assert.equal(calls.length, countBefore);
   });
 
   test('generateViewerHtml renders imageDiffs and image-canvas-checkerboard elements', () => {
