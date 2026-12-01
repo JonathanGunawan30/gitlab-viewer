@@ -2,26 +2,39 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 
-const CONFIG_DIR = path.join(os.homedir(), '.gitlab-viewer');
-const CONFIG_FILE = path.join(CONFIG_DIR, 'config.json');
+function getConfigPaths() {
+  const dir = process.env.GITLAB_VIEWER_CONFIG_DIR
+    ? path.resolve(process.env.GITLAB_VIEWER_CONFIG_DIR)
+    : path.join(os.homedir(), '.gitlab-viewer');
+  return {
+    dir,
+    file: path.join(dir, 'config.json')
+  };
+}
 
 /**
- * Ensures the config directory exists.
+ * Ensures the config directory exists with restrictive permissions.
  */
-function ensureConfigDir() {
-  if (!fs.existsSync(CONFIG_DIR)) {
-    fs.mkdirSync(CONFIG_DIR, { recursive: true, mode: 0o700 });
+function ensureConfigDir(configDir) {
+  if (!fs.existsSync(configDir)) {
+    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+  }
+  try {
+    fs.chmodSync(configDir, 0o700);
+  } catch {
+    // Ignore on platforms/filesystems without POSIX chmod support
   }
 }
 
 /**
- * Reads configuration from ~/.gitlab-viewer/config.json
+ * Reads configuration from ~/.gitlab-viewer/config.json (or GITLAB_VIEWER_CONFIG_DIR).
  * @returns {Record<string, any>}
  */
 export function getConfig() {
+  const { file } = getConfigPaths();
   try {
-    if (fs.existsSync(CONFIG_FILE)) {
-      const raw = fs.readFileSync(CONFIG_FILE, 'utf8');
+    if (fs.existsSync(file)) {
+      const raw = fs.readFileSync(file, 'utf8');
       return JSON.parse(raw);
     }
   } catch {
@@ -31,17 +44,24 @@ export function getConfig() {
 }
 
 /**
- * Saves configuration to ~/.gitlab-viewer/config.json
+ * Saves configuration to ~/.gitlab-viewer/config.json (or GITLAB_VIEWER_CONFIG_DIR).
  * @param {Record<string, any>} updates
+ * @returns {Record<string, any>}
  */
 export function saveConfig(updates) {
-  ensureConfigDir();
+  const { dir, file } = getConfigPaths();
+  ensureConfigDir(dir);
   const current = getConfig();
   const merged = { ...current, ...updates };
-  fs.writeFileSync(CONFIG_FILE, JSON.stringify(merged, null, 2), {
+  fs.writeFileSync(file, JSON.stringify(merged, null, 2), {
     encoding: 'utf8',
-    mode: 0o600 // Read/write only by owner
+    mode: 0o600
   });
+  try {
+    fs.chmodSync(file, 0o600);
+  } catch {
+    // Ignore on platforms/filesystems without POSIX chmod support
+  }
   return merged;
 }
 
