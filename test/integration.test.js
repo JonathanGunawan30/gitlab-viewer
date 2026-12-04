@@ -8,6 +8,7 @@ import vm from 'node:vm';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fetchMergeRequestData } from '../src/gitlab.js';
+import { buildFileTree } from '../src/file-tree.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -193,7 +194,7 @@ describe('Integration: CLI Execution', () => {
 });
 
 describe('Integration: Client Script Behavior (DOM Stub)', () => {
-  function buildDomHarness({ rawDiff, filesMeta, imageDiffs = {}, mrKey = 'test-mr', mrUrl = '#', Diff2HtmlUIClass, IntersectionObserverClass }) {
+  function buildDomHarness({ rawDiff, filesMeta, imageDiffs = {}, mrKey = 'test-mr', mrUrl = '#', Diff2HtmlUIClass, IntersectionObserverClass, useFolderTree = false }) {
     const store = new Map();
     let copiedText = '';
 
@@ -292,19 +293,67 @@ describe('Integration: Client Script Behavior (DOM Stub)', () => {
     const tabOverviewContent = createMockEl('div', 'tab-content-overview');
     tabOverviewContent.style.display = 'none';
 
-    const sidebarItems = filesMeta.map((f, idx) => {
-      const li = createMockEl('li');
-      li.className = 'file-tree-item';
-      li.setAttribute('data-file-index', String(idx));
-      li.setAttribute('data-filename', f.name);
-      const cb = createMockEl('input');
-      cb.className = 'file-reviewed-checkbox';
-      li.appendChild(cb);
-      return li;
-    });
-
     const sidebarList = createMockEl('ul', 'file-tree-list');
-    sidebarItems.forEach(li => sidebarList.appendChild(li));
+    sidebarList.className = 'file-tree-list view-tree';
+
+    const sidebarItemsByIndex = new Array(filesMeta.length);
+    if (useFolderTree) {
+      function appendTreeNodes(parentUl, nodes) {
+        for (const node of nodes) {
+          if (node.type === 'folder') {
+            const folderLi = createMockEl('li');
+            folderLi.className = 'file-tree-folder';
+            folderLi.setAttribute('data-folder-path', node.path);
+            folderLi.setAttribute('data-expanded', 'true');
+
+            const row = createMockEl('div');
+            row.className = 'file-tree-folder-row';
+            row.setAttribute('aria-expanded', 'true');
+            folderLi.appendChild(row);
+
+            const childUl = createMockEl('ul');
+            childUl.className = 'file-tree-children';
+            appendTreeNodes(childUl, node.children);
+            folderLi.appendChild(childUl);
+
+            parentUl.appendChild(folderLi);
+          } else {
+            const li = createMockEl('li');
+            li.className = 'file-tree-item';
+            li.setAttribute('data-file-index', String(node.fileIndex));
+            li.setAttribute('data-filename', node.fullPath);
+            const cb = createMockEl('input');
+            cb.className = 'file-reviewed-checkbox';
+            li.appendChild(cb);
+            parentUl.appendChild(li);
+            sidebarItemsByIndex[node.fileIndex] = li;
+          }
+        }
+      }
+      appendTreeNodes(sidebarList, buildFileTree(filesMeta));
+    } else {
+      filesMeta.forEach((f, idx) => {
+        const li = createMockEl('li');
+        li.className = 'file-tree-item';
+        li.setAttribute('data-file-index', String(idx));
+        li.setAttribute('data-filename', f.name);
+        const cb = createMockEl('input');
+        cb.className = 'file-reviewed-checkbox';
+        li.appendChild(cb);
+        sidebarList.appendChild(li);
+        sidebarItemsByIndex[idx] = li;
+      });
+    }
+    const sidebarItems = sidebarItemsByIndex;
+
+    const btnViewTree = createMockEl('button', 'btn-view-tree');
+    btnViewTree.className = 'btn sidebar-icon-btn active';
+    const btnViewFlat = createMockEl('button', 'btn-view-flat');
+    btnViewFlat.className = 'btn sidebar-icon-btn';
+    const btnToggleAllFolders = createMockEl('button', 'btn-toggle-all-folders');
+    btnToggleAllFolders.className = 'btn sidebar-icon-btn';
+    const fileTreeEmpty = createMockEl('div', 'file-tree-empty');
+    fileTreeEmpty.style.display = 'none';
 
     const byId = {
       'top-sticky-wrapper': createMockEl('div', 'top-sticky-wrapper'),
@@ -313,9 +362,14 @@ describe('Integration: Client Script Behavior (DOM Stub)', () => {
       'btn-line-by-line': createMockEl('button', 'btn-line-by-line'),
       'btn-toggle-all-files': createMockEl('button', 'btn-toggle-all-files'),
       'btn-toggle-sidebar': createMockEl('button', 'btn-toggle-sidebar'),
+      'btn-view-tree': btnViewTree,
+      'btn-view-flat': btnViewFlat,
+      'btn-toggle-all-folders': btnToggleAllFolders,
       'file-sidebar': createMockEl('aside', 'file-sidebar'),
       'sidebar-resizer': createMockEl('div', 'sidebar-resizer'),
       'file-filter-input': createMockEl('input', 'file-filter-input'),
+      'file-tree-list': sidebarList,
+      'file-tree-empty': fileTreeEmpty,
       'reviewed-count': createMockEl('span', 'reviewed-count'),
       'progress-bar-fill': createMockEl('div', 'progress-bar-fill'),
       'tab-content-changes': tabChangesContent,
@@ -516,5 +570,114 @@ describe('Integration: Client Script Behavior (DOM Stub)', () => {
     h2.sidebarItems[19].onclick({ target: { tagName: 'LI' } });
     assert.equal(drawCalls.length, 7);
     assert.equal(drawCalls[6].matching, 'lines');
+  });
+
+  test('folder tree supports collapsing/expanding, search auto-expansion, and switching between tree and flat list views', () => {
+    const createSimpleDiff2Html = (doc) => class {
+      constructor(el) { this.el = el; }
+      draw() {
+        const w = doc.createElement('div');
+        w.className = 'd2h-file-wrapper';
+        const hdr = doc.createElement('div');
+        hdr.className = 'd2h-file-header';
+        const bodyDiv = doc.createElement('div');
+        bodyDiv.className = 'd2h-files-diff';
+        w.appendChild(hdr);
+        w.appendChild(bodyDiv);
+        this.el.appendChild(w);
+      }
+      highlightCode() {}
+    };
+
+    const filesMeta = [
+      { name: 'README.md', status: 'M', added: 1, deleted: 0 },
+      { name: 'src/template/client.js', status: 'M', added: 5, deleted: 2 },
+      { name: 'src/generator.js', status: 'M', added: 3, deleted: 1 }
+    ];
+    const rawDiff = filesMeta
+      .map(f => `diff --git a/${f.name} b/${f.name}\n--- a/${f.name}\n+++ b/${f.name}\n@@ -1 +1 @@\n-a\n+b\n`)
+      .join('');
+
+    const h = buildDomHarness({
+      rawDiff,
+      filesMeta,
+      Diff2HtmlUIClass: createSimpleDiff2Html,
+      useFolderTree: true
+    });
+
+    const folders = h.mockDocument.querySelectorAll('.file-tree-folder');
+    assert.equal(folders.length, 2); // 'src' and 'src/template'
+    const srcFolder = folders[0];
+    const templateFolder = folders[1];
+    const templateRow = templateFolder.querySelector('.file-tree-folder-row');
+
+    // Toggle individual folder collapse/expand
+    templateRow.onclick();
+    assert.equal(templateFolder.getAttribute('data-expanded'), 'false');
+    assert.equal(templateRow.getAttribute('aria-expanded'), 'false');
+
+    // Collapse all folders button collapses remaining expanded folder ('src')
+    const toggleAllBtn = h.byId['btn-toggle-all-folders'];
+    toggleAllBtn.onclick();
+    assert.equal(srcFolder.getAttribute('data-expanded'), 'false');
+    assert.equal(templateFolder.getAttribute('data-expanded'), 'false');
+    assert.equal(toggleAllBtn.classList.contains('is-all-collapsed'), true);
+
+    // Search for 'client' auto-expands ancestor folders without clobbering manual collapsed state after clear
+    const searchInput = h.byId['file-filter-input'];
+    searchInput.value = 'client';
+    searchInput.oninput();
+    assert.equal(srcFolder.style.display, '');
+    assert.equal(templateFolder.style.display, '');
+    assert.equal(srcFolder.classList.contains('search-expanded'), true);
+    assert.equal(templateFolder.classList.contains('search-expanded'), true);
+    assert.equal(h.sidebarItems[1].style.display, '');
+    assert.equal(h.sidebarItems[0].style.display, 'none');
+    assert.equal(h.sidebarItems[2].style.display, 'none');
+
+    // Unmatched search shows empty message
+    searchInput.value = 'nonexistent-xyz';
+    searchInput.oninput();
+    assert.equal(h.byId['file-tree-empty'].style.display, '');
+    assert.equal(srcFolder.style.display, 'none');
+
+    // Clearing search restores prior manual collapsed state
+    searchInput.value = '';
+    searchInput.oninput();
+    assert.equal(h.byId['file-tree-empty'].style.display, 'none');
+    assert.equal(srcFolder.classList.contains('search-expanded'), false);
+    assert.equal(srcFolder.getAttribute('data-expanded'), 'false');
+
+    // Expand all folders via toggle button
+    toggleAllBtn.onclick();
+    assert.equal(srcFolder.getAttribute('data-expanded'), 'true');
+    assert.equal(templateFolder.getAttribute('data-expanded'), 'true');
+    assert.equal(toggleAllBtn.classList.contains('is-all-collapsed'), false);
+
+    // Switch to Flat view and verify order & localStorage persistence
+    h.byId['btn-view-flat'].onclick();
+    assert.equal(h.store.get('mr-viewer-file-view-mode'), 'flat');
+    assert.equal(h.byId['file-tree-list'].classList.contains('view-flat'), true);
+    assert.equal(toggleAllBtn.style.display, 'none');
+    const flatFileChildren = h.byId['file-tree-list'].children.filter(c => c.classList.contains('file-tree-item'));
+    assert.deepEqual(flatFileChildren.map(c => c.getAttribute('data-file-index')), ['0', '1', '2']);
+
+    // Switch back to Tree view and verify original nested hierarchy is restored
+    h.byId['btn-view-tree'].onclick();
+    assert.equal(h.store.get('mr-viewer-file-view-mode'), 'tree');
+    assert.equal(h.byId['file-tree-list'].classList.contains('view-tree'), true);
+    assert.equal(toggleAllBtn.style.display, '');
+    assert.equal(srcFolder.parentNode, h.byId['file-tree-list']);
+    assert.equal(h.sidebarItems[0].parentNode, h.byId['file-tree-list']);
+    assert.equal(h.sidebarItems[1].parentNode, templateFolder.querySelector('.file-tree-children'));
+    assert.equal(h.sidebarItems[2].parentNode, srcFolder.querySelector('.file-tree-children'));
+
+    // Clicking file item inside collapsed folder expands ancestor folder and sets active
+    toggleAllBtn.onclick(); // collapse all
+    assert.equal(templateFolder.getAttribute('data-expanded'), 'false');
+    h.sidebarItems[1].onclick({ target: { tagName: 'LI' } });
+    assert.equal(srcFolder.getAttribute('data-expanded'), 'true');
+    assert.equal(templateFolder.getAttribute('data-expanded'), 'true');
+    assert.equal(h.sidebarItems[1].classList.contains('active'), true);
   });
 });
