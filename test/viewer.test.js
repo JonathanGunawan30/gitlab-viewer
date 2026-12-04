@@ -1,6 +1,8 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { renderMarkdown, calculateStats, generateViewerHtml, resolveMergeabilityStatus } from '../src/generator.js';
+import { buildFileTree, splitFilePath } from '../src/file-tree.js';
+import { getFileIconKey, renderFileIconSvg } from '../src/file-icons.js';
 import { parseGitLabInput } from '../src/parser.js';
 import {
   convertChangesToUnifiedDiff,
@@ -934,4 +936,130 @@ Binary files a/old-icon.png and /dev/null differ
     assert.match(html, /imageDiffs/);
   });
 });
+
+describe('File Tree Sidebar Layout', () => {
+  test('splitFilePath separates directory path and basename cleanly', () => {
+    assert.deepEqual(splitFilePath('src/template/client.js'), {
+      segments: ['src', 'template', 'client.js'],
+      dirName: 'src/template',
+      baseName: 'client.js'
+    });
+    assert.deepEqual(splitFilePath('README.md'), {
+      segments: ['README.md'],
+      dirName: '',
+      baseName: 'README.md'
+    });
+    assert.deepEqual(splitFilePath('/a//b/file.ts'), {
+      segments: ['a', 'b', 'file.ts'],
+      dirName: 'a/b',
+      baseName: 'file.ts'
+    });
+    assert.deepEqual(splitFilePath(''), {
+      segments: [],
+      dirName: '',
+      baseName: ''
+    });
+  });
+
+  test('buildFileTree compacts single-child folders, sorts folders before files, and preserves original fileIndex', () => {
+    const files = [
+      { name: 'README.md', status: 'M', added: 2, deleted: 1 },
+      { name: 'src/template/styles.css', status: 'M', added: 10, deleted: 3 },
+      { name: 'app/Http/Controllers/UserController.php', status: 'M', added: 5, deleted: 0 },
+      { name: 'app/Http/Controllers/AuthController.php', status: 'A', added: 20, deleted: 0 },
+      { name: 'app/Models/User.php', status: 'M', added: 1, deleted: 1 },
+      { name: 'src/generator.js', status: 'M', added: 4, deleted: 2 },
+      { name: 'src/template/client.js', status: 'M', added: 8, deleted: 4 }
+    ];
+
+    const tree = buildFileTree(files);
+
+    // Root level: folders ('app', 'src') sorted alphabetically before root file ('README.md')
+    assert.equal(tree.length, 3);
+    assert.equal(tree[0].type, 'folder');
+    assert.equal(tree[0].name, 'app');
+    assert.equal(tree[1].type, 'folder');
+    assert.equal(tree[1].name, 'src');
+    assert.equal(tree[2].type, 'file');
+    assert.equal(tree[2].name, 'README.md');
+    assert.equal(tree[2].fileIndex, 0);
+
+    // 'app/Http/Controllers' compacted while 'app' stays uncompacted (has 'Http' and 'Models')
+    const appFolder = tree[0];
+    assert.equal(appFolder.children.length, 2);
+    assert.equal(appFolder.children[0].name, 'Http/Controllers');
+    assert.equal(appFolder.children[0].path, 'app/Http/Controllers');
+    assert.deepEqual(
+      appFolder.children[0].children.map(f => [f.name, f.fileIndex]),
+      [['AuthController.php', 3], ['UserController.php', 2]]
+    );
+    assert.equal(appFolder.children[1].name, 'Models');
+    assert.equal(appFolder.children[1].children[0].name, 'User.php');
+    assert.equal(appFolder.children[1].children[0].fileIndex, 4);
+
+    // 'src' has both 'template' folder and direct file 'generator.js' -> does NOT compact 'src' with 'template'
+    const srcFolder = tree[1];
+    assert.equal(srcFolder.children.length, 2);
+    assert.equal(srcFolder.children[0].type, 'folder');
+    assert.equal(srcFolder.children[0].name, 'template');
+    assert.deepEqual(
+      srcFolder.children[0].children.map(f => [f.name, f.fileIndex]),
+      [['client.js', 6], ['styles.css', 1]]
+    );
+    assert.equal(srcFolder.children[1].type, 'file');
+    assert.equal(srcFolder.children[1].name, 'generator.js');
+    assert.equal(srcFolder.children[1].fileIndex, 5);
+  });
+
+  test('generateViewerHtml renders GitLab-style nested folder tree and escapes special characters', () => {
+    const rawDiff = [
+      'diff --git a/src/utils/helper.js b/src/utils/helper.js\n--- a/src/utils/helper.js\n+++ b/src/utils/helper.js\n@@ -1 +1 @@\n-a\n+b\n',
+      'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new\n'
+    ].join('');
+
+    const html = generateViewerHtml({
+      mr: { iid: 55, title: 'Tree Layout', state: 'opened', source_branch: 'feat/tree', target_branch: 'main' },
+      rawDiff,
+      changes: [],
+      discussions: []
+    });
+
+    assert.match(html, /id="btn-view-tree"/);
+    assert.match(html, /id="btn-view-flat"/);
+    assert.match(html, /id="btn-toggle-all-folders"/);
+    assert.match(html, /class="file-tree-folder" data-folder-path="src\/utils" data-expanded="true"/);
+    assert.match(html, /class="file-tree-folder-name">src\/utils<\/span>/);
+    assert.match(html, /data-file-index="0" data-filename="src\/utils\/helper\.js" data-file-type="js"/);
+    assert.match(html, /<span class="file-tree-dirpath">src\/utils\/<\/span><span class="file-tree-basename">helper\.js<\/span>/);
+    assert.match(html, /data-file-index="1" data-filename="README\.md" data-file-type="markdown"/);
+    assert.doesNotMatch(html, /\.file-tree-item\.active\s*\{[^}]*border-left-color/);
+  });
+
+  test('getFileIconKey and renderFileIconSvg resolve tech-specific icons dynamically', () => {
+    assert.equal(getFileIconKey('app/Http/Controllers/UserController.php'), 'php');
+    assert.equal(getFileIconKey('resources/views/home.blade.php'), 'blade');
+    assert.equal(getFileIconKey('src/index.js'), 'js');
+    assert.equal(getFileIconKey('src/types/user.d.ts'), 'ts');
+    assert.equal(getFileIconKey('src/App.tsx'), 'tsx');
+    assert.equal(getFileIconKey('src/App.vue'), 'vue');
+    assert.equal(getFileIconKey('styles/main.css'), 'css');
+    assert.equal(getFileIconKey('styles/theme.scss'), 'scss');
+    assert.equal(getFileIconKey('public/index.html'), 'html');
+    assert.equal(getFileIconKey('package.json'), 'json');
+    assert.equal(getFileIconKey('package-lock.json'), 'lock');
+    assert.equal(getFileIconKey('.github/workflows/ci.yml'), 'yaml');
+    assert.equal(getFileIconKey('scripts/deploy.sh'), 'shell');
+    assert.equal(getFileIconKey('migrations/001_init.sql'), 'sql');
+    assert.equal(getFileIconKey('Dockerfile'), 'docker');
+    assert.equal(getFileIconKey('.gitignore'), 'git');
+    assert.equal(getFileIconKey('assets/logo.png'), 'image');
+    assert.equal(getFileIconKey('assets/icon.svg'), 'svg');
+    assert.equal(getFileIconKey('unknown.xyzabc'), 'default');
+
+    assert.match(renderFileIconSvg('index.php'), /#777bb4/);
+    assert.match(renderFileIconSvg('app.js'), /#f1e05a/);
+    assert.match(renderFileIconSvg('app.ts'), /#3178c6/);
+  });
+});
+
 

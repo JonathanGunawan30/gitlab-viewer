@@ -3,6 +3,8 @@ import { createRequire } from 'node:module';
 import { renderMarkdown, sanitizeExternalUrl } from './markdown.js';
 import { calculateStats } from './diff-stats.js';
 import { resolveMergeabilityStatus, MERGEABILITY_ICONS } from './mergeability.js';
+import { buildFileTree } from './file-tree.js';
+import { getFileIconKey, renderFileIconSvg } from './file-icons.js';
 
 export { renderMarkdown, calculateStats, resolveMergeabilityStatus };
 
@@ -133,6 +135,67 @@ function renderWarningsHtml({ hasOverflow, hasPartialDiscussions, skippedImageCo
     .join('')}</div>`;
 }
 
+const TREE_ICONS = {
+  chevron: '<svg viewBox="0 0 16 16" width="12" height="12" fill="currentColor"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>',
+  folder: '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor"><path d="M1.75 2A1.75 1.75 0 0 0 0 3.75v8.5C0 13.216.784 14 1.75 14h12.5A1.75 1.75 0 0 0 16 12.25v-6.5A1.75 1.75 0 0 0 14.25 4H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 2.26 5.55 2 5 2H1.75Z"/></svg>',
+  viewTree: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 3.5h5M4.5 3.5v8.5M4.5 8h4M8.5 8h5M4.5 12h4M8.5 12h5"/></svg>',
+  viewList: '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>',
+  collapseFolders: '<svg class="icon-collapse-folders" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7.5 8 4l3.5 3.5M4.5 12 8 8.5 11.5 12"/></svg>',
+  expandFolders: '<svg class="icon-expand-folders" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 4 8 7.5 11.5 4M4.5 8.5 8 12l3.5-3.5"/></svg>'
+};
+
+const FILE_STATUS_LABELS = {
+  A: 'Added',
+  D: 'Deleted',
+  M: 'Modified',
+  R: 'Renamed'
+};
+
+/**
+ * Recursively renders hierarchical folder and file nodes for the sidebar file tree.
+ * @param {Array<any>} nodes
+ * @returns {string}
+ */
+function renderFileTreeNodes(nodes) {
+  return nodes.map(node => {
+    if (node.type === 'folder') {
+      return `
+        <li class="file-tree-folder" data-folder-path="${escapeHtml(node.path)}" data-expanded="true">
+          <div class="file-tree-folder-row" tabindex="0" role="button" aria-expanded="true" title="${escapeHtml(node.path)}">
+            <span class="file-tree-chevron" aria-hidden="true">${TREE_ICONS.chevron}</span>
+            <span class="file-tree-folder-icon" aria-hidden="true">${TREE_ICONS.folder}</span>
+            <span class="file-tree-folder-name">${escapeHtml(node.name)}</span>
+          </div>
+          <ul class="file-tree-children" role="group">
+            ${renderFileTreeNodes(node.children)}
+          </ul>
+        </li>
+      `;
+    }
+
+    const statusLabel = FILE_STATUS_LABELS[node.status] || 'Modified';
+    const fileIconKey = getFileIconKey(node.fullPath);
+    const fileTitle = node.status === 'R' && node.oldName && node.oldName !== node.fullPath
+      ? `${node.oldName} → ${node.fullPath}`
+      : node.fullPath;
+
+    return `
+      <li class="file-tree-item" tabindex="0" role="button" data-file-index="${node.fileIndex}" data-filename="${escapeHtml(node.fullPath)}" data-file-type="${escapeHtml(fileIconKey)}" title="${escapeHtml(fileTitle)}">
+        <input type="checkbox" class="file-reviewed-checkbox" aria-label="Mark ${escapeHtml(node.fullPath)} as reviewed" title="Mark as reviewed">
+        <span class="file-tree-file-icon" aria-hidden="true">${renderFileIconSvg(node.fullPath)}</span>
+        <span class="file-tree-name"><span class="file-tree-dirpath">${node.dirName ? escapeHtml(`${node.dirName}/`) : ''}</span><span class="file-tree-basename">${escapeHtml(node.name)}</span></span>
+        <span class="file-tree-meta">
+          <span class="file-tree-diff-stats">
+            ${node.added > 0 ? `<span class="stat-add">+${node.added}</span>` : ''}
+            ${node.deleted > 0 ? `<span class="stat-del">-${node.deleted}</span>` : ''}
+          </span>
+          <span class="file-status-badge status-${escapeHtml(node.status)}" title="${escapeHtml(statusLabel)}">${escapeHtml(node.status)}</span>
+        </span>
+      </li>
+    `;
+  }).join('');
+}
+
 /**
  * Generates the complete, self-contained standalone HTML viewer.
  *
@@ -188,6 +251,8 @@ export function generateViewerHtml({
 
   const mrKey = `${baseUrl || mr.iid || 'mr'}:${mr.diff_refs?.head_sha || mr.sha || ''}`;
   const warningsHtml = renderWarningsHtml({ hasOverflow, hasPartialDiscussions, skippedImageCount });
+  const fileTree = buildFileTree(stats.files);
+  const fileTreeHtml = renderFileTreeNodes(fileTree);
 
   const embeddedPayload = safeJson({
     rawDiff,
@@ -286,7 +351,20 @@ export function generateViewerHtml({
     <!-- File Sidebar -->
     <aside id="file-sidebar" class="file-sidebar">
       <div class="sidebar-header">
-        <input type="text" id="file-filter-input" class="sidebar-search-box" aria-label="Filter changed files" placeholder="Filter files (/ to focus, e.g. .ts)...">
+        <div class="sidebar-search-row">
+          <input type="text" id="file-filter-input" class="sidebar-search-box" aria-label="Filter changed files" placeholder="Filter files (/ to focus)...">
+          <div class="btn-group sidebar-view-toggle" role="group" aria-label="File list layout">
+            <button type="button" id="btn-view-tree" class="btn sidebar-icon-btn active" aria-pressed="true" title="Tree view (folder hierarchy)">
+              ${TREE_ICONS.viewTree}
+            </button>
+            <button type="button" id="btn-view-flat" class="btn sidebar-icon-btn" aria-pressed="false" title="List view (flat paths)">
+              ${TREE_ICONS.viewList}
+            </button>
+          </div>
+          <button type="button" id="btn-toggle-all-folders" class="btn sidebar-icon-btn" title="Collapse all folders" aria-label="Collapse all folders">
+            ${TREE_ICONS.collapseFolders}${TREE_ICONS.expandFolders}
+          </button>
+        </div>
         <div>
           <div class="review-progress">
             <span>Reviewed Progress</span>
@@ -298,19 +376,12 @@ export function generateViewerHtml({
         </div>
       </div>
 
-      <ul id="file-tree-list" class="file-tree-list">
-        ${stats.files.map((file, idx) => `
-          <li class="file-tree-item" tabindex="0" role="button" data-file-index="${idx}" data-filename="${escapeHtml(file.name)}" title="${escapeHtml(file.name)}">
-            <input type="checkbox" class="file-reviewed-checkbox" aria-label="Mark ${escapeHtml(file.name)} as reviewed" title="Mark as reviewed">
-            <span class="file-status-badge status-${escapeHtml(file.status)}">${escapeHtml(file.status)}</span>
-            <span class="file-tree-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</span>
-            <span class="file-tree-diff-stats">
-              ${file.added > 0 ? `<span class="stat-add">+${file.added}</span>` : ''}
-              ${file.deleted > 0 ? `<span class="stat-del">-${file.deleted}</span>` : ''}
-            </span>
-          </li>
-        `).join('')}
-      </ul>
+      <div class="file-tree-scroll">
+        <ul id="file-tree-list" class="file-tree-list view-tree" aria-label="Changed files">
+          ${fileTreeHtml}
+        </ul>
+        <div id="file-tree-empty" class="file-tree-empty"${stats.totalFiles > 0 ? ' style="display: none;"' : ''}>${stats.totalFiles === 0 ? 'No changed files.' : 'No files match your filter.'}</div>
+      </div>
     </aside>
 
     <!-- Resizer Handle -->

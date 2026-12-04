@@ -955,7 +955,237 @@
   });
 
   // Sidebar jumping to diff (auto-switches tab, force-renders lazy/oversized file, and syncs collapse button)
+  const fileTreeList = document.getElementById('file-tree-list');
+  const fileTreeEmpty = document.getElementById('file-tree-empty');
   const fileTreeItems = document.querySelectorAll('.file-tree-item');
+  const fileTreeFolders = document.querySelectorAll('.file-tree-folder');
+  const btnViewTree = document.getElementById('btn-view-tree');
+  const btnViewFlat = document.getElementById('btn-view-flat');
+  const btnToggleAllFolders = document.getElementById('btn-toggle-all-folders');
+  const searchInput = document.getElementById('file-filter-input');
+
+  function findDirectChildByClass(el, className) {
+    if (!el || !el.children) return null;
+    for (let i = 0; i < el.children.length; i++) {
+      const child = el.children[i];
+      if (child.classList && child.classList.contains(className)) return child;
+    }
+    return null;
+  }
+
+  function setFolderExpanded(folder, expanded) {
+    folder.setAttribute('data-expanded', expanded ? 'true' : 'false');
+    const row = findDirectChildByClass(folder, 'file-tree-folder-row');
+    if (row) {
+      row.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    }
+  }
+
+  const treeSnapshots = [];
+  if (fileTreeList && fileTreeFolders.length > 0) {
+    treeSnapshots.push({ parent: fileTreeList, children: Array.from(fileTreeList.children) });
+    document.querySelectorAll('.file-tree-children').forEach(ul => {
+      treeSnapshots.push({ parent: ul, children: Array.from(ul.children) });
+    });
+  }
+
+  const VIEW_MODE_STORAGE_KEY = 'mr-viewer-file-view-mode';
+  let currentFileViewMode = 'tree';
+
+  function updateToggleAllFoldersButton() {
+    if (!btnToggleAllFolders) return;
+    if (fileTreeFolders.length === 0 || currentFileViewMode !== 'tree') {
+      btnToggleAllFolders.style.display = 'none';
+      return;
+    }
+    btnToggleAllFolders.style.display = '';
+    const anyExpanded = Array.from(fileTreeFolders).some(
+      f => f.classList.contains('search-expanded') || f.getAttribute('data-expanded') !== 'false'
+    );
+    btnToggleAllFolders.setAttribute('title', anyExpanded ? 'Collapse all folders' : 'Expand all folders');
+    btnToggleAllFolders.setAttribute('aria-label', anyExpanded ? 'Collapse all folders' : 'Expand all folders');
+    btnToggleAllFolders.classList.toggle('is-all-collapsed', !anyExpanded);
+  }
+
+  function applyFileFilter() {
+    const query = searchInput ? searchInput.value.toLowerCase().trim() : '';
+    let visibleCount = 0;
+
+    fileTreeItems.forEach(item => {
+      const filename = (item.getAttribute('data-filename') || '').toLowerCase();
+      const matches = !query || filename.includes(query);
+      item.style.display = matches ? '' : 'none';
+      if (matches) visibleCount++;
+    });
+
+    if (currentFileViewMode === 'tree') {
+      if (!query) {
+        fileTreeFolders.forEach(folder => {
+          folder.style.display = '';
+          folder.classList.remove('search-expanded');
+        });
+      } else {
+        for (let i = fileTreeFolders.length - 1; i >= 0; i--) {
+          const folder = fileTreeFolders[i];
+          const childrenUl = findDirectChildByClass(folder, 'file-tree-children');
+          let hasVisibleChild = false;
+          if (childrenUl && childrenUl.children) {
+            for (let j = 0; j < childrenUl.children.length; j++) {
+              const child = childrenUl.children[j];
+              if (
+                child.classList &&
+                (child.classList.contains('file-tree-item') || child.classList.contains('file-tree-folder')) &&
+                child.style.display !== 'none'
+              ) {
+                hasVisibleChild = true;
+                break;
+              }
+            }
+          }
+          folder.style.display = hasVisibleChild ? '' : 'none';
+          folder.classList.toggle('search-expanded', hasVisibleChild);
+        }
+      }
+    } else {
+      fileTreeFolders.forEach(folder => {
+        folder.style.display = 'none';
+        folder.classList.remove('search-expanded');
+      });
+    }
+
+    if (fileTreeEmpty) {
+      if (fileTreeItems.length === 0) {
+        fileTreeEmpty.textContent = 'No changed files.';
+        fileTreeEmpty.style.display = '';
+      } else if (visibleCount === 0) {
+        fileTreeEmpty.textContent = 'No files match your filter.';
+        fileTreeEmpty.style.display = '';
+      } else {
+        fileTreeEmpty.style.display = 'none';
+      }
+    }
+  }
+
+  function setFileViewMode(mode, shouldPersist = true) {
+    const nextMode = mode === 'flat' ? 'flat' : 'tree';
+    currentFileViewMode = nextMode;
+
+    if (fileTreeList) {
+      fileTreeList.classList.toggle('view-tree', nextMode === 'tree');
+      fileTreeList.classList.toggle('view-flat', nextMode === 'flat');
+
+      if (nextMode === 'flat') {
+        fileTreeFolders.forEach(folder => {
+          folder.style.display = 'none';
+          folder.classList.remove('search-expanded');
+        });
+        const sortedItems = Array.from(fileTreeItems).sort((a, b) => {
+          const idxA = parseInt(a.getAttribute('data-file-index'), 10) || 0;
+          const idxB = parseInt(b.getAttribute('data-file-index'), 10) || 0;
+          return idxA - idxB;
+        });
+        sortedItems.forEach(item => fileTreeList.appendChild(item));
+      } else if (treeSnapshots.length > 0) {
+        for (let i = treeSnapshots.length - 1; i >= 0; i--) {
+          const snap = treeSnapshots[i];
+          snap.children.forEach(child => snap.parent.appendChild(child));
+        }
+        fileTreeFolders.forEach(folder => {
+          folder.style.display = '';
+        });
+      }
+    }
+
+    if (btnViewTree) {
+      btnViewTree.classList.toggle('active', nextMode === 'tree');
+      btnViewTree.setAttribute('aria-pressed', nextMode === 'tree' ? 'true' : 'false');
+    }
+    if (btnViewFlat) {
+      btnViewFlat.classList.toggle('active', nextMode === 'flat');
+      btnViewFlat.setAttribute('aria-pressed', nextMode === 'flat' ? 'true' : 'false');
+    }
+
+    updateToggleAllFoldersButton();
+    applyFileFilter();
+
+    if (shouldPersist) {
+      try {
+        localStorage.setItem(VIEW_MODE_STORAGE_KEY, nextMode);
+      } catch {}
+    }
+  }
+
+  fileTreeFolders.forEach(folder => {
+    const row = findDirectChildByClass(folder, 'file-tree-folder-row');
+    if (!row) return;
+
+    function toggleFolder() {
+      const isExpanded = folder.classList.contains('search-expanded') || folder.getAttribute('data-expanded') !== 'false';
+      folder.classList.remove('search-expanded');
+      setFolderExpanded(folder, !isExpanded);
+      updateToggleAllFoldersButton();
+    }
+
+    row.onclick = () => toggleFolder();
+    row.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        toggleFolder();
+      } else if (e.key === 'ArrowRight') {
+        const isExpanded = folder.classList.contains('search-expanded') || folder.getAttribute('data-expanded') !== 'false';
+        if (!isExpanded) {
+          e.preventDefault();
+          setFolderExpanded(folder, true);
+          updateToggleAllFoldersButton();
+        }
+      } else if (e.key === 'ArrowLeft') {
+        const isExpanded = folder.classList.contains('search-expanded') || folder.getAttribute('data-expanded') !== 'false';
+        if (isExpanded) {
+          e.preventDefault();
+          folder.classList.remove('search-expanded');
+          setFolderExpanded(folder, false);
+          updateToggleAllFoldersButton();
+        }
+      }
+    };
+  });
+
+  if (btnViewTree) {
+    btnViewTree.onclick = () => {
+      if (currentFileViewMode !== 'tree') setFileViewMode('tree', true);
+    };
+  }
+  if (btnViewFlat) {
+    btnViewFlat.onclick = () => {
+      if (currentFileViewMode !== 'flat') setFileViewMode('flat', true);
+    };
+  }
+  if (btnToggleAllFolders) {
+    btnToggleAllFolders.onclick = () => {
+      if (fileTreeFolders.length === 0 || currentFileViewMode !== 'tree') return;
+      const anyExpanded = Array.from(fileTreeFolders).some(
+        f => f.classList.contains('search-expanded') || f.getAttribute('data-expanded') !== 'false'
+      );
+      const targetExpanded = !anyExpanded;
+      fileTreeFolders.forEach(f => {
+        f.classList.remove('search-expanded');
+        setFolderExpanded(f, targetExpanded);
+      });
+      updateToggleAllFoldersButton();
+    };
+  }
+
+  let savedFileViewMode = 'tree';
+  try {
+    const storedMode = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
+    if (storedMode === 'flat') savedFileViewMode = 'flat';
+  } catch {}
+  if (savedFileViewMode === 'flat') {
+    setFileViewMode('flat', false);
+  } else {
+    updateToggleAllFoldersButton();
+  }
+
   function navigateToFileItem(item) {
     const index = parseInt(item.getAttribute('data-file-index'), 10);
     switchTab('changes');
@@ -965,6 +1195,14 @@
       : document.querySelectorAll('.d2h-file-wrapper');
     const targetWrapper = wrappers[index];
     if (!targetWrapper) return;
+
+    let parentNode = item.parentNode;
+    while (parentNode && parentNode !== fileTreeList) {
+      if (parentNode.classList && parentNode.classList.contains('file-tree-folder') && parentNode.getAttribute('data-expanded') === 'false') {
+        setFolderExpanded(parentNode, true);
+      }
+      parentNode = parentNode.parentNode;
+    }
 
     fileTreeItems.forEach(f => f.classList.remove('active'));
     item.classList.add('active');
@@ -994,15 +1232,8 @@
   });
 
   // File Search Filter
-  const searchInput = document.getElementById('file-filter-input');
   if (searchInput) {
-    searchInput.oninput = () => {
-      const query = searchInput.value.toLowerCase().trim();
-      fileTreeItems.forEach(item => {
-        const filename = (item.getAttribute('data-filename') || '').toLowerCase();
-        item.style.display = filename.includes(query) ? '' : 'none';
-      });
-    };
+    searchInput.oninput = () => applyFileFilter();
   }
 
   // Reviewed Checkboxes with localStorage persistence
