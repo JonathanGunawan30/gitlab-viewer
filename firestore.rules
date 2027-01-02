@@ -1,0 +1,211 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection gitlab_connections (ID: auto) -> Server-only GitLab host + PAT records managed exclusively by Admin SDK.
+//   Subcollection users/{userId}/mr_history/{mrKey} (ID: 16-char hex) -> ownerId: string (immutable, == userId),
+//     connectionId: string (immutable, owned in gitlab_connections on create), host: valid http(s) URL (<=300),
+//     projectPath: string (1..300), iid: int (1..100000000), title: string (1..300),
+//     state: opened|merged|closed|locked, draft: bool, sourceBranch: string (<=200), targetBranch: string (<=200),
+//     authorName: string (<=120), webUrl: valid http(s) URL or empty string (<=500), pinned: bool,
+//     lastViewedAt: timestamp, createdAt: timestamp (immutable, == request.time on create), updatedAt: timestamp (== request.time).
+//   Subcollection users/{userId}/mr_reviews/{mrKey} (ID: 16-char hex) -> ownerId: string (immutable, == userId),
+//     connectionId: string (immutable, owned in gitlab_connections on create), projectPath: string (immutable, 1..300),
+//     iid: int (immutable, 1..100000000), createdAt: timestamp (immutable, == request.time on create),
+//     updatedAt: timestamp (== request.time).
+//   Subcollection users/{userId}/mr_reviews/{mrKey}/files/{fileKey} (ID: 16-char hex) ->
+//     hash: string (1..64), updatedAt: timestamp (== request.time).
+//   Collection user_preferences (ID: userId) -> uid: string (immutable, == userId), autoApplyUpdates: bool,
+//     pollIntervalSec: int (15|30|60), defaultDiffLayout: side-by-side|line-by-line,
+//     defaultMrScope: all|assigned_to_me|created_by_me|reviews_for_me,
+//     createdAt: timestamp (immutable, == request.time on create), updatedAt: timestamp (== request.time).
+//
+// Access Matrix:
+//   gitlab_connections/{connectionId} -> get/list/create/update/delete: denied (server Admin SDK only).
+//   users/{userId}/mr_history/{mrKey} -> get/list/delete: isOwner(userId);
+//     create: isOwner(userId), owns connectionId, pinned == false, valid schema, server timestamps;
+//     update: isOwner(userId), immutable identity/target/createdAt, valid schema, updatedAt == request.time.
+//   users/{userId}/mr_reviews/{mrKey} -> get/list/delete: isOwner(userId);
+//     create: isOwner(userId), owns connectionId, valid schema, server timestamps;
+//     update: isOwner(userId), immutable identity/target/createdAt, valid schema, updatedAt == request.time.
+//   users/{userId}/mr_reviews/{mrKey}/files/{fileKey} -> get/list/delete: isOwner(userId);
+//     create/update: isOwner(userId), 16-char hex fileKey, valid hash + request.time updatedAt.
+//   user_preferences/{userId} -> get/delete: isOwner(userId); list: denied;
+//     create: isOwner(userId), uid == userId, valid schema, server timestamps;
+//     update: isOwner(userId), immutable uid/createdAt, valid schema, updatedAt == request.time.
+//   All other paths -> denied by default.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isHexKey16(key) {
+      return key is string && key.matches("^[a-f0-9]{16}$");
+    }
+
+    function isValidUrl(url) {
+      return url is string
+        && url.size() <= 500
+        && (url.matches("^https://[^/ ]+.*") || url.matches("^http://[^/ ]+.*"));
+    }
+
+    function ownsGitLabConnection(connectionId) {
+      return connectionId is string
+        && connectionId.size() > 0
+        && connectionId.size() <= 128
+        && exists(/databases/$(database)/documents/gitlab_connections/$(connectionId))
+        && get(/databases/$(database)/documents/gitlab_connections/$(connectionId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidMrHistory(data, userId) {
+      let allowed = [
+        'ownerId', 'connectionId', 'host', 'projectPath', 'iid', 'title',
+        'state', 'draft', 'sourceBranch', 'targetBranch', 'authorName',
+        'webUrl', 'pinned', 'lastViewedAt', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(data, allowed)
+        && hasOnlyAllowedFields(data, allowed)
+        && data.ownerId is string && data.ownerId == userId
+        && data.connectionId is string && data.connectionId.size() > 0 && data.connectionId.size() <= 128
+        && data.host is string && data.host.size() <= 300 && isValidUrl(data.host)
+        && data.projectPath is string && data.projectPath.size() > 0 && data.projectPath.size() <= 300
+        && data.iid is int && data.iid > 0 && data.iid <= 100000000
+        && data.title is string && data.title.size() > 0 && data.title.size() <= 300
+        && data.state is string && data.state in ['opened', 'merged', 'closed', 'locked']
+        && data.draft is bool
+        && data.sourceBranch is string && data.sourceBranch.size() <= 200
+        && data.targetBranch is string && data.targetBranch.size() <= 200
+        && data.authorName is string && data.authorName.size() <= 120
+        && data.webUrl is string && data.webUrl.size() <= 500 && (data.webUrl == '' || isValidUrl(data.webUrl))
+        && data.pinned is bool
+        && data.lastViewedAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMrReview(data, userId) {
+      let allowed = [
+        'ownerId', 'connectionId', 'projectPath', 'iid', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(data, allowed)
+        && hasOnlyAllowedFields(data, allowed)
+        && data.ownerId is string && data.ownerId == userId
+        && data.connectionId is string && data.connectionId.size() > 0 && data.connectionId.size() <= 128
+        && data.projectPath is string && data.projectPath.size() > 0 && data.projectPath.size() <= 300
+        && data.iid is int && data.iid > 0 && data.iid <= 100000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidReviewedFile(data) {
+      let allowed = ['hash', 'updatedAt'];
+      return hasRequiredFields(data, allowed)
+        && hasOnlyAllowedFields(data, allowed)
+        && data.hash is string && data.hash.size() > 0 && data.hash.size() <= 64
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function isValidUserPreferences(data, userId) {
+      let allowed = [
+        'uid', 'autoApplyUpdates', 'pollIntervalSec',
+        'defaultDiffLayout', 'defaultMrScope', 'createdAt', 'updatedAt'
+      ];
+      return hasRequiredFields(data, allowed)
+        && hasOnlyAllowedFields(data, allowed)
+        && data.uid is string && data.uid == userId
+        && data.autoApplyUpdates is bool
+        && data.pollIntervalSec is int && data.pollIntervalSec in [15, 30, 60]
+        && data.defaultDiffLayout is string && data.defaultDiffLayout in ['side-by-side', 'line-by-line']
+        && data.defaultMrScope is string && data.defaultMrScope in ['all', 'assigned_to_me', 'created_by_me', 'reviews_for_me']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Server-only GitLab connections & tokens (never exposed directly to browser clients)
+    match /gitlab_connections/{connectionId} {
+      allow read, write: if false;
+    }
+
+    // Per-user private subcollections eliminate doc-ID squatting, existence oracles, and resource==null traps
+    match /users/{userId} {
+      allow read, write: if false;
+
+      match /mr_history/{mrKey} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isHexKey16(mrKey)
+          && request.resource.data.pinned == false
+          && request.resource.data.lastViewedAt == request.time
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && isValidMrHistory(request.resource.data, userId)
+          && ownsGitLabConnection(request.resource.data.connectionId);
+        allow update: if isOwner(userId)
+          && request.resource.data.updatedAt == request.time
+          && (request.resource.data.lastViewedAt == resource.data.lastViewedAt
+            || request.resource.data.lastViewedAt == request.time)
+          && isValidMrHistory(request.resource.data, userId)
+          && areImmutableFieldsUnchanged(['ownerId', 'connectionId', 'projectPath', 'iid', 'createdAt']);
+      }
+
+      match /mr_reviews/{mrKey} {
+        allow get, list, delete: if isOwner(userId);
+        allow create: if isOwner(userId)
+          && isHexKey16(mrKey)
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.updatedAt == request.time
+          && isValidMrReview(request.resource.data, userId)
+          && ownsGitLabConnection(request.resource.data.connectionId);
+        allow update: if isOwner(userId)
+          && request.resource.data.updatedAt == request.time
+          && isValidMrReview(request.resource.data, userId)
+          && areImmutableFieldsUnchanged(['ownerId', 'connectionId', 'projectPath', 'iid', 'createdAt']);
+
+        match /files/{fileKey} {
+          allow get, list, delete: if isOwner(userId);
+          allow create, update: if isOwner(userId)
+            && isHexKey16(mrKey)
+            && isHexKey16(fileKey)
+            && isValidReviewedFile(request.resource.data);
+        }
+      }
+    }
+
+    // Owner-scoped UI & live-update preferences
+    match /user_preferences/{userId} {
+      allow get, delete: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && isValidUserPreferences(request.resource.data, userId);
+      allow update: if isOwner(userId)
+        && request.resource.data.updatedAt == request.time
+        && isValidUserPreferences(request.resource.data, userId)
+        && areImmutableFieldsUnchanged(['uid', 'createdAt']);
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,132 @@
+{
+  "entities": {
+    "GitLabConnection": {
+      "title": "GitLab Connection",
+      "description": "Server-only GitLab host and Personal Access Token owned by a user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 60 },
+        "host": { "type": "string", "maxLength": 300 },
+        "token": { "type": "string", "maxLength": 512 },
+        "gitlabUsername": { "type": "string", "maxLength": 120 },
+        "gitlabName": { "type": "string", "maxLength": 120 },
+        "gitlabAvatarUrl": { "type": "string", "maxLength": 500 },
+        "isDefault": { "type": "boolean" },
+        "createdAt": { "type": "timestamp", "description": "Firestore server timestamp" },
+        "updatedAt": { "type": "timestamp", "description": "Firestore server timestamp" }
+      },
+      "required": ["ownerId", "label", "host", "token", "isDefault"]
+    },
+    "MrHistory": {
+      "title": "Merge Request History Entry",
+      "description": "Recently viewed or pinned Merge Request saved under the owning user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "connectionId": { "type": "string", "maxLength": 128 },
+        "host": { "type": "string", "maxLength": 300 },
+        "projectPath": { "type": "string", "maxLength": 300 },
+        "iid": { "type": "integer", "minimum": 1, "maximum": 100000000 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "state": { "type": "string", "enum": ["opened", "merged", "closed", "locked"] },
+        "draft": { "type": "boolean" },
+        "sourceBranch": { "type": "string", "maxLength": 200 },
+        "targetBranch": { "type": "string", "maxLength": 200 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "webUrl": { "type": "string", "maxLength": 500 },
+        "pinned": { "type": "boolean" },
+        "lastViewedAt": { "type": "timestamp", "description": "Firestore server timestamp" },
+        "createdAt": { "type": "timestamp", "description": "Firestore server timestamp" },
+        "updatedAt": { "type": "timestamp", "description": "Firestore server timestamp" }
+      },
+      "required": [
+        "ownerId",
+        "connectionId",
+        "host",
+        "projectPath",
+        "iid",
+        "title",
+        "state",
+        "draft",
+        "sourceBranch",
+        "targetBranch",
+        "authorName",
+        "webUrl",
+        "pinned",
+        "lastViewedAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MrReview": {
+      "title": "Merge Request Review Metadata",
+      "description": "Parent metadata document for a user's reviewed files on a Merge Request.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "connectionId": { "type": "string", "maxLength": 128 },
+        "projectPath": { "type": "string", "maxLength": 300 },
+        "iid": { "type": "integer", "minimum": 1, "maximum": 100000000 },
+        "createdAt": { "type": "timestamp", "description": "Firestore server timestamp" },
+        "updatedAt": { "type": "timestamp", "description": "Firestore server timestamp" }
+      },
+      "required": ["ownerId", "connectionId", "projectPath", "iid", "createdAt", "updatedAt"]
+    },
+    "MrReviewedFile": {
+      "title": "Merge Request Reviewed File Marker",
+      "description": "Per-file review marker bound to the reviewed diff chunk SHA-256 hash.",
+      "type": "object",
+      "properties": {
+        "hash": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "updatedAt": { "type": "timestamp", "description": "Firestore server timestamp" }
+      },
+      "required": ["hash", "updatedAt"]
+    },
+    "UserPreferences": {
+      "title": "User Preferences",
+      "description": "Per-user live-update and diff layout preferences.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "autoApplyUpdates": { "type": "boolean" },
+        "pollIntervalSec": { "type": "integer", "enum": [15, 30, 60] },
+        "defaultDiffLayout": { "type": "string", "enum": ["side-by-side", "line-by-line"] },
+        "defaultMrScope": { "type": "string", "enum": ["all", "assigned_to_me", "created_by_me", "reviews_for_me"] },
+        "createdAt": { "type": "timestamp", "description": "Firestore server timestamp" },
+        "updatedAt": { "type": "timestamp", "description": "Firestore server timestamp" }
+      },
+      "required": [
+        "uid",
+        "autoApplyUpdates",
+        "pollIntervalSec",
+        "defaultDiffLayout",
+        "defaultMrScope",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/gitlab_connections/{connectionId}": {
+      "schema": "GitLabConnection",
+      "description": "Server-only GitLab connections and Personal Access Tokens (blocked from direct client access)."
+    },
+    "/users/{userId}/mr_history/{mrKey}": {
+      "schema": "MrHistory",
+      "description": "User-scoped Merge Request history and pinned bookmarks."
+    },
+    "/users/{userId}/mr_reviews/{mrKey}": {
+      "schema": "MrReview",
+      "description": "User-scoped Merge Request review metadata."
+    },
+    "/users/{userId}/mr_reviews/{mrKey}/files/{fileKey}": {
+      "schema": "MrReviewedFile",
+      "description": "User-scoped per-file diff review markers keyed by 16-char hex hash."
+    },
+    "/user_preferences/{userId}": {
+      "schema": "UserPreferences",
+      "description": "Owner-scoped live-watch and display preferences."
+    }
+  }
+}
