@@ -164,49 +164,50 @@ export function DiffCard({
       data-file-name={file.name}
       className="mb-4 overflow-hidden rounded-lg border border-[#30363d] bg-[#0d1117]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#21262d] bg-[#161b22] px-3 py-2">
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#21262d] bg-[#161b22] px-2.5 py-2 sm:px-3">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onToggleCollapse}
-            className="rounded p-0.5 text-[#8b949e] hover:bg-[#21262d] hover:text-[#f0f6fc]"
+            className="shrink-0 rounded p-1 text-[#8b949e] hover:bg-[#21262d] hover:text-[#f0f6fc] sm:p-0.5"
             aria-label={collapsed ? 'Expand file diff' : 'Collapse file diff'}
           >
             {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
           </button>
 
-          <span className="truncate font-mono text-xs font-medium text-[#f0f6fc]" title={file.name}>
+          <span className="min-w-0 truncate font-mono text-[11px] font-medium text-[#f0f6fc] sm:text-xs" title={file.name}>
             {file.status === 'R' && file.oldName && file.oldName !== file.name
               ? `${file.oldName} → ${file.name}`
               : file.name}
           </span>
 
           {isUpdated && (
-            <span className="shrink-0 rounded-full border border-[#58a6ff]/40 bg-[#58a6ff]/15 px-2 py-0.5 text-[10px] font-semibold text-[#58a6ff]">
-              Updated in latest push
+            <span className="shrink-0 rounded-full border border-[#58a6ff]/40 bg-[#58a6ff]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[#58a6ff] sm:px-2 sm:text-[10px]">
+              Updated
             </span>
           )}
 
           {isLarge && (
-            <span className="shrink-0 rounded border border-[#d29922]/40 bg-[#d29922]/15 px-1.5 py-0.5 text-[10px] text-[#e3b341]">
+            <span className="hidden shrink-0 rounded border border-[#d29922]/40 bg-[#d29922]/15 px-1.5 py-0.5 text-[10px] text-[#e3b341] sm:inline">
               Large file
             </span>
           )}
 
-          <span className="flex shrink-0 items-center gap-1.5 font-mono text-[11px]">
+          <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] sm:gap-1.5 sm:text-[11px]">
             {file.added > 0 && <span className="text-[#3fb950]">+{file.added}</span>}
             {file.deleted > 0 && <span className="text-[#f85149]">-{file.deleted}</span>}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={handleCopy}
+            aria-label="Copy file path"
             className="inline-flex items-center gap-1 rounded border border-[#30363d] bg-[#0d1117] px-2 py-1 text-[11px] text-[#c9d1d9] hover:bg-[#21262d]"
           >
-            {copied ? <CheckCheck className="h-3 w-3 text-[#3fb950]" /> : <Copy className="h-3 w-3" />}
-            <span>{copied ? 'Copied' : 'Copy Path'}</span>
+            {copied ? <CheckCheck className="h-3.5 w-3.5 text-[#3fb950] sm:h-3 sm:w-3" /> : <Copy className="h-3.5 w-3.5 sm:h-3 sm:w-3" />}
+            <span className="hidden sm:inline">{copied ? 'Copied' : 'Copy Path'}</span>
           </button>
 
           <button
@@ -219,7 +220,8 @@ export function DiffCard({
             }`}
           >
             <Check className="h-3 w-3" />
-            <span>{isReviewed ? 'Reviewed' : 'Mark Reviewed'}</span>
+            <span className="hidden sm:inline">{isReviewed ? 'Reviewed' : 'Mark Reviewed'}</span>
+            <span className="sm:hidden">{isReviewed ? 'Done' : 'Mark'}</span>
           </button>
         </div>
       </div>

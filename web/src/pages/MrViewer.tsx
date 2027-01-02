@@ -19,7 +19,8 @@ import {
   FileText,
   FileDiff,
   AlertTriangle,
-  Radio
+  Radio,
+  X
 } from 'lucide-react';
 import {
   fetchDemoMr,
@@ -99,10 +100,14 @@ export function MrViewer({
   const [error, setError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<TabId>('changes');
-  const [outputFormat, setOutputFormat] = useState<'side-by-side' | 'line-by-line'>(
-    preferences.defaultDiffLayout
+  const [outputFormat, setOutputFormat] = useState<'side-by-side' | 'line-by-line'>(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768
+      ? 'line-by-line'
+      : preferences.defaultDiffLayout
   );
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
   const [selectedVersion, setSelectedVersion] = useState('latest');
   const [collapsedIndices, setCollapsedIndices] = useState<Set<number>>(new Set());
   const [activeFileIndex, setActiveFileIndex] = useState<number | null>(null);
@@ -134,7 +139,11 @@ export function MrViewer({
   }, [preferences.autoApplyUpdates]);
 
   useEffect(() => {
-    setOutputFormat(preferences.defaultDiffLayout);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setOutputFormat('line-by-line');
+    } else {
+      setOutputFormat(preferences.defaultDiffLayout);
+    }
   }, [preferences.defaultDiffLayout]);
 
   // Keyboard shortcut: b toggles sidebar
@@ -393,6 +402,9 @@ export function MrViewer({
   const handleSelectFile = (idx: number) => {
     setActiveFileIndex(idx);
     setActiveTab('changes');
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setSidebarOpen(false);
+    }
     setCollapsedIndices((prev) => {
       if (!prev.has(idx)) return prev;
       const next = new Set(prev);
@@ -468,7 +480,7 @@ export function MrViewer({
 
   if (error || !detail) {
     return (
-      <div className="mx-auto max-w-xl p-10 text-center">
+      <div className="mx-auto max-w-xl p-6 text-center sm:p-10">
         <AlertTriangle className="mx-auto mb-3 h-9 w-9 text-[#f85149]" />
         <p className="text-sm text-[#f85149]">{error || 'Merge Request unavailable.'}</p>
         <button
@@ -495,9 +507,9 @@ export function MrViewer({
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#090d13]">
       {/* Sticky MR Header */}
-      <div className="border-b border-[#30363d] bg-[#0d1117] px-4 pt-3">
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
+      <div className="border-b border-[#30363d] bg-[#0d1117] px-3 pt-2.5 sm:px-4 sm:pt-3">
+        <div className="mb-2 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 sm:flex-nowrap sm:gap-2">
             <button
               type="button"
               onClick={onBack}
@@ -526,16 +538,17 @@ export function MrViewer({
               </span>
             )}
 
-            <h1 className="min-w-0 truncate text-sm font-semibold text-[#f0f6fc]" title={detail.mr.title}>
-              {detail.mr.title}
+            <h1 className="w-full min-w-0 break-words text-sm font-semibold text-[#f0f6fc] sm:w-auto sm:truncate" title={detail.mr.title}>
+              {detail.mr.title}{' '}
+              <code className="shrink-0 font-mono text-xs font-normal text-[#8b949e] sm:hidden">!{detail.mr.iid}</code>
             </h1>
-            <code className="shrink-0 font-mono text-xs text-[#8b949e]">!{detail.mr.iid}</code>
+            <code className="hidden shrink-0 font-mono text-xs text-[#8b949e] sm:inline">!{detail.mr.iid}</code>
           </div>
 
           {/* Live Status & Controls */}
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs sm:gap-2">
             {detail.mr.state === 'opened' && !detail.isDemo && (
-              <div className="inline-flex items-center gap-2 rounded-full border border-[#30363d] bg-[#161b22] px-2.5 py-1 text-[11px]">
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[#30363d] bg-[#161b22] px-2.5 py-1 text-[11px] sm:gap-2">
                 <span
                   className={`h-2 w-2 rounded-full ${
                     liveState === 'watching'
@@ -564,7 +577,8 @@ export function MrViewer({
                   title="Toggle automatic diff refresh on new push"
                 >
                   <Radio className="h-3 w-3" />
-                  {autoApply ? 'Auto-update ON' : 'Notify only'}
+                  <span className="hidden sm:inline">{autoApply ? 'Auto-update ON' : 'Notify only'}</span>
+                  <span className="sm:hidden">{autoApply ? 'Auto ON' : 'Notify'}</span>
                 </button>
               </div>
             )}
@@ -573,7 +587,7 @@ export function MrViewer({
               <button
                 type="button"
                 onClick={() => togglePinMrHistory(historyEntry.ownerId, historyEntry.id, !historyEntry.pinned)}
-                className="inline-flex items-center gap-1 rounded-md border border-[#30363d] bg-[#161b22] px-2 py-1 text-[11px] text-[#c9d1d9] hover:bg-[#21262d]"
+                className="inline-flex items-center gap-1 rounded-md border border-[#30363d] bg-[#161b22] px-2 py-1.5 text-[11px] text-[#c9d1d9] hover:bg-[#21262d] sm:py-1"
                 title={historyEntry.pinned ? 'Unpin MR' : 'Pin MR'}
               >
                 {historyEntry.pinned ? (
@@ -587,7 +601,7 @@ export function MrViewer({
             <button
               type="button"
               onClick={() => loadDetail({ silent: true, detectUpdated: true })}
-              className="inline-flex items-center gap-1 rounded-md border border-[#30363d] bg-[#161b22] px-2.5 py-1 text-[11px] text-[#c9d1d9] hover:bg-[#21262d]"
+              className="inline-flex items-center gap-1 rounded-md border border-[#30363d] bg-[#161b22] px-2.5 py-1.5 text-[11px] text-[#c9d1d9] hover:bg-[#21262d] sm:py-1"
               title={lastSyncedAt ? `Last checked ${formatShortTime(lastSyncedAt)}` : 'Refresh MR'}
             >
               <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} />
@@ -599,7 +613,7 @@ export function MrViewer({
                 href={detail.mr.webUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-md border border-[#30363d] bg-[#161b22] px-2.5 py-1 text-[11px] text-[#c9d1d9] hover:bg-[#21262d]"
+                className="inline-flex items-center gap-1 rounded-md border border-[#30363d] bg-[#161b22] px-2.5 py-1.5 text-[11px] text-[#c9d1d9] hover:bg-[#21262d] sm:py-1"
               >
                 GitLab <ExternalLink className="h-3 w-3" />
               </a>
@@ -608,11 +622,13 @@ export function MrViewer({
         </div>
 
         {/* Metadata row */}
-        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#8b949e]">
-          <span className="font-mono text-[#58a6ff]">{detail.projectPath}</span>
-          <span className="inline-flex items-center gap-1 font-mono text-[#c9d1d9]">
-            <GitBranch className="h-3 w-3 text-[#6e7681]" />
-            {detail.mr.sourceBranch} → {detail.mr.targetBranch}
+        <div className="mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#8b949e] sm:mb-3 sm:gap-x-4">
+          <span className="max-w-full truncate font-mono text-[#58a6ff]">{detail.projectPath}</span>
+          <span className="inline-flex max-w-full items-center gap-1 truncate font-mono text-[#c9d1d9]">
+            <GitBranch className="h-3 w-3 shrink-0 text-[#6e7681]" />
+            <span className="truncate">
+              {detail.mr.sourceBranch} → {detail.mr.targetBranch}
+            </span>
           </span>
           {detail.mr.sha && (
             <span className="font-mono text-[#8b949e]">HEAD {detail.mr.sha.slice(0, 8)}</span>
@@ -622,7 +638,7 @@ export function MrViewer({
             <span className="text-[#3fb950]">+{detail.stats.totalAdditions}</span> /{' '}
             <span className="text-[#f85149]">-{detail.stats.totalDeletions}</span>)
           </span>
-          {lastSyncedAt && <span>Synced {formatShortTime(lastSyncedAt)}</span>}
+          {lastSyncedAt && <span className="hidden sm:inline">Synced {formatShortTime(lastSyncedAt)}</span>}
         </div>
 
         {/* Pending Update Banner when auto-update is OFF */}
@@ -646,14 +662,14 @@ export function MrViewer({
         {/* Toast */}
         {toast && (
           <div className="mb-2 flex items-center gap-2 rounded-md border border-[#2ea043]/40 bg-[#2ea043]/15 px-3 py-1.5 text-xs text-[#3fb950]">
-            <CheckCircle2 className="h-3.5 w-3.5" />
+            <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
             <span>{toast}</span>
           </div>
         )}
 
         {/* Tabs + Diff Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1 overflow-x-auto">
+        <div className="flex flex-col gap-1.5 lg:flex-row lg:items-center lg:justify-between lg:gap-2">
+          <div className="no-scrollbar flex items-center gap-0.5 overflow-x-auto sm:gap-1">
             {(
               [
                 ['changes', 'Changes', FileDiff, detail.stats.totalFiles],
@@ -667,7 +683,7 @@ export function MrViewer({
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`inline-flex items-center gap-1.5 border-b-2 px-3 py-2 text-xs font-medium whitespace-nowrap transition-colors ${
+                className={`inline-flex shrink-0 items-center gap-1.5 border-b-2 px-2.5 py-2 text-xs font-medium whitespace-nowrap transition-colors sm:px-3 ${
                   activeTab === id
                     ? 'border-[#58a6ff] text-[#f0f6fc]'
                     : 'border-transparent text-[#8b949e] hover:text-[#c9d1d9]'
@@ -691,14 +707,14 @@ export function MrViewer({
           </div>
 
           {activeTab === 'changes' && (
-            <div className="flex flex-wrap items-center gap-2 pb-1.5 text-xs">
+            <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-2 text-xs sm:gap-2 lg:pb-1.5">
               {detail.versions.length > 0 && (
-                <div className="inline-flex items-center gap-1.5">
-                  <History className="h-3.5 w-3.5 text-[#8b949e]" />
+                <div className="inline-flex shrink-0 items-center gap-1.5">
+                  <History className="h-3.5 w-3.5 shrink-0 text-[#8b949e]" />
                   <select
                     value={selectedVersion}
                     onChange={(e) => handleVersionChange(e.target.value)}
-                    className="rounded border border-[#30363d] bg-[#161b22] px-2 py-1 text-[11px] text-[#f0f6fc]"
+                    className="max-w-[160px] rounded border border-[#30363d] bg-[#161b22] px-2 py-1.5 text-[11px] text-[#f0f6fc] sm:max-w-none sm:py-1"
                     aria-label="Select diff push version"
                   >
                     <option value="latest">Latest push</option>
@@ -714,7 +730,7 @@ export function MrViewer({
               <button
                 type="button"
                 onClick={() => setSidebarOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded border border-[#30363d] bg-[#161b22] px-2 py-1 text-[11px] text-[#c9d1d9] hover:bg-[#21262d]"
+                className="inline-flex shrink-0 items-center gap-1 rounded border border-[#30363d] bg-[#161b22] px-2 py-1.5 text-[11px] text-[#c9d1d9] hover:bg-[#21262d] sm:py-1"
                 title="Toggle file tree (b)"
               >
                 <PanelLeft className="h-3.5 w-3.5" />
@@ -724,16 +740,17 @@ export function MrViewer({
               <button
                 type="button"
                 onClick={handleToggleCollapseAll}
-                className="rounded border border-[#30363d] bg-[#161b22] px-2 py-1 text-[11px] text-[#c9d1d9] hover:bg-[#21262d]"
+                className="shrink-0 whitespace-nowrap rounded border border-[#30363d] bg-[#161b22] px-2 py-1.5 text-[11px] text-[#c9d1d9] hover:bg-[#21262d] sm:py-1"
               >
-                {allCollapsed ? 'Expand All' : 'Collapse All'}
+                {allCollapsed ? 'Expand' : 'Collapse'}
+                <span className="hidden sm:inline"> All</span>
               </button>
 
-              <div className="inline-flex overflow-hidden rounded border border-[#30363d] bg-[#161b22] text-[11px]">
+              <div className="inline-flex shrink-0 overflow-hidden rounded border border-[#30363d] bg-[#161b22] text-[11px]">
                 <button
                   type="button"
                   onClick={() => setOutputFormat('side-by-side')}
-                  className={`inline-flex items-center gap-1 px-2 py-1 ${
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 sm:py-1 ${
                     outputFormat === 'side-by-side'
                       ? 'bg-[#1f6feb] text-white'
                       : 'text-[#8b949e] hover:text-[#f0f6fc]'
@@ -744,7 +761,7 @@ export function MrViewer({
                 <button
                   type="button"
                   onClick={() => setOutputFormat('line-by-line')}
-                  className={`inline-flex items-center gap-1 px-2 py-1 ${
+                  className={`inline-flex items-center gap-1 px-2 py-1.5 sm:py-1 ${
                     outputFormat === 'line-by-line'
                       ? 'bg-[#1f6feb] text-white'
                       : 'text-[#8b949e] hover:text-[#f0f6fc]'
@@ -763,20 +780,61 @@ export function MrViewer({
         {activeTab === 'changes' && (
           <div className="flex h-full min-h-0">
             {sidebarOpen && (
-              <div className="hidden h-full w-72 shrink-0 md:block lg:w-80">
-                <FileTreeSidebar
-                  files={detail.stats.files}
-                  fileTree={detail.fileTree}
-                  reviewedSet={reviewedFileSet}
-                  updatedFileNames={updatedFileNames}
-                  activeFileIndex={activeFileIndex}
-                  onSelectFile={handleSelectFile}
-                  onToggleReviewed={handleToggleReviewed}
-                />
-              </div>
+              <>
+                <div className="hidden h-full w-72 shrink-0 md:block lg:w-80">
+                  <FileTreeSidebar
+                    files={detail.stats.files}
+                    fileTree={detail.fileTree}
+                    reviewedSet={reviewedFileSet}
+                    updatedFileNames={updatedFileNames}
+                    activeFileIndex={activeFileIndex}
+                    onSelectFile={handleSelectFile}
+                    onToggleReviewed={handleToggleReviewed}
+                  />
+                </div>
+                <div
+                  className="fixed inset-0 z-50 flex md:hidden"
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Changed files"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSidebarOpen(false)}
+                    className="absolute inset-0 bg-black/60 backdrop-blur-[1px]"
+                    aria-label="Close file tree"
+                  />
+                  <div className="relative z-10 flex h-full w-[85vw] max-w-xs flex-col border-r border-[#30363d] bg-[#0d1117] shadow-2xl">
+                    <div className="flex items-center justify-between border-b border-[#30363d] bg-[#161b22] px-3 py-2.5">
+                      <span className="text-xs font-semibold text-[#f0f6fc]">
+                        Changed Files ({detail.stats.totalFiles})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setSidebarOpen(false)}
+                        className="rounded-md border border-[#30363d] bg-[#0d1117] p-1.5 text-[#8b949e] hover:text-[#f0f6fc]"
+                        aria-label="Close file tree"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <div className="min-h-0 flex-1 overflow-hidden">
+                      <FileTreeSidebar
+                        files={detail.stats.files}
+                        fileTree={detail.fileTree}
+                        reviewedSet={reviewedFileSet}
+                        updatedFileNames={updatedFileNames}
+                        activeFileIndex={activeFileIndex}
+                        onSelectFile={handleSelectFile}
+                        onToggleReviewed={handleToggleReviewed}
+                      />
+                    </div>
+                  </div>
+                </div>
+              </>
             )}
 
-            <div className="flex-1 overflow-y-auto p-4">
+            <div className="flex-1 overflow-y-auto p-2.5 sm:p-4">
               {detail.hasOverflow && (
                 <div className="mb-3 rounded-md border border-[#d29922]/40 bg-[#d29922]/10 px-3 py-2 text-xs text-[#e3b341]">
                   Some changes or files were truncated or collapsed by GitLab limits.
@@ -818,9 +876,9 @@ export function MrViewer({
         )}
 
         {activeTab === 'overview' && (
-          <div className="h-full overflow-y-auto p-6">
-            <div className="mx-auto max-w-4xl space-y-6">
-              <div className="rounded-lg border border-[#30363d] bg-[#0d1117] p-5">
+          <div className="h-full overflow-y-auto p-3 sm:p-6">
+            <div className="mx-auto max-w-4xl space-y-4 sm:space-y-6">
+              <div className="rounded-lg border border-[#30363d] bg-[#0d1117] p-3.5 sm:p-5">
                 <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-[#8b949e]">
                   Description
                 </h2>
@@ -834,7 +892,7 @@ export function MrViewer({
                 )}
               </div>
 
-              <div className="rounded-lg border border-[#30363d] bg-[#0d1117] p-5">
+              <div className="rounded-lg border border-[#30363d] bg-[#0d1117] p-3.5 sm:p-5">
                 <h2 className="mb-3 text-xs font-semibold uppercase tracking-wide text-[#8b949e]">
                   Closing / Related Issues ({detail.closingIssues.length})
                 </h2>
@@ -845,7 +903,7 @@ export function MrViewer({
                     {detail.closingIssues.map((issue) => (
                       <div
                         key={issue.id}
-                        className="flex items-center justify-between gap-3 rounded-md border border-[#30363d] bg-[#161b22] px-3 py-2 text-xs"
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#30363d] bg-[#161b22] px-3 py-2 text-xs sm:gap-3"
                       >
                         <div className="min-w-0">
                           <span className={`mr-2 rounded-full border px-2 py-0.5 text-[10px] font-bold ${getStateBadgeClass(issue.state)}`}>
@@ -874,7 +932,7 @@ export function MrViewer({
         )}
 
         {activeTab === 'discussions' && (
-          <div className="h-full overflow-y-auto p-6">
+          <div className="h-full overflow-y-auto p-3 sm:p-6">
             <div className="mx-auto max-w-4xl space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="inline-flex overflow-hidden rounded-md border border-[#30363d] bg-[#161b22] text-xs">
@@ -925,14 +983,14 @@ export function MrViewer({
               )}
 
               {filteredDiscussions.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-[#30363d] p-10 text-center text-xs text-[#8b949e]">
+                <div className="rounded-lg border border-dashed border-[#30363d] p-8 text-center text-xs text-[#8b949e] sm:p-10">
                   No discussions match this filter.
                 </div>
               ) : (
                 filteredDiscussions.map((disc) => (
                   <div key={disc.id} className="overflow-hidden rounded-lg border border-[#30363d] bg-[#0d1117]">
-                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#21262d] bg-[#161b22] px-4 py-2 text-xs">
-                      <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#21262d] bg-[#161b22] px-3 py-2 text-xs sm:px-4">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2">
                         {disc.isResolvable && (
                           <span
                             className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
@@ -945,7 +1003,7 @@ export function MrViewer({
                           </span>
                         )}
                         {disc.notes[0]?.location && (
-                          <code className="font-mono text-[11px] text-[#58a6ff]">{disc.notes[0].location}</code>
+                          <code className="break-all font-mono text-[11px] text-[#58a6ff]">{disc.notes[0].location}</code>
                         )}
                       </div>
 
@@ -953,7 +1011,7 @@ export function MrViewer({
                         <button
                           type="button"
                           onClick={() => handleResolveToggle(disc.id, !disc.isResolved)}
-                          className="rounded border border-[#30363d] bg-[#0d1117] px-2.5 py-0.5 text-[11px] text-[#c9d1d9] hover:bg-[#21262d]"
+                          className="shrink-0 rounded border border-[#30363d] bg-[#0d1117] px-2.5 py-1 text-[11px] text-[#c9d1d9] hover:bg-[#21262d] sm:py-0.5"
                         >
                           {disc.isResolved ? 'Unresolve' : 'Resolve thread'}
                         </button>
@@ -962,8 +1020,8 @@ export function MrViewer({
 
                     <div className="divide-y divide-[#21262d]">
                       {disc.notes.map((n) => (
-                        <div key={n.id} className="p-4">
-                          <div className="mb-1.5 flex items-center justify-between text-[11px] text-[#8b949e]">
+                        <div key={n.id} className="p-3 sm:p-4">
+                          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-[#8b949e]">
                             <span className="font-semibold text-[#f0f6fc]">
                               {n.author?.name || 'System'}
                               {n.author?.username && (
@@ -981,7 +1039,7 @@ export function MrViewer({
                     </div>
 
                     {!target.isDemo && !disc.isSystem && (
-                      <div className="flex gap-2 border-t border-[#21262d] bg-[#090d13] p-3">
+                      <div className="flex flex-col gap-2 border-t border-[#21262d] bg-[#090d13] p-3 sm:flex-row">
                         <input
                           type="text"
                           value={replyDrafts[disc.id] || ''}
@@ -989,12 +1047,12 @@ export function MrViewer({
                             setReplyDrafts((prev) => ({ ...prev, [disc.id]: e.target.value }))
                           }
                           placeholder="Reply to this thread (requires token with api scope)..."
-                          className="flex-1 rounded border border-[#30363d] bg-[#0d1117] px-3 py-1.5 text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+                          className="flex-1 rounded border border-[#30363d] bg-[#0d1117] px-3 py-2 text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none sm:py-1.5"
                         />
                         <button
                           type="button"
                           onClick={() => handleReply(disc.id)}
-                          className="inline-flex items-center gap-1 rounded bg-[#238636] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#2ea043]"
+                          className="inline-flex w-full items-center justify-center gap-1 rounded bg-[#238636] px-3 py-2 text-xs font-medium text-white hover:bg-[#2ea043] sm:w-auto sm:py-1.5"
                         >
                           <Send className="h-3 w-3" /> Reply
                         </button>
@@ -1005,7 +1063,7 @@ export function MrViewer({
               )}
 
               {!target.isDemo && (
-                <div className="rounded-lg border border-[#30363d] bg-[#0d1117] p-4">
+                <div className="rounded-lg border border-[#30363d] bg-[#0d1117] p-3 sm:p-4">
                   <textarea
                     rows={3}
                     value={newComment}
@@ -1017,7 +1075,7 @@ export function MrViewer({
                     <button
                       type="button"
                       onClick={() => handleReply()}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#238636] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#2ea043]"
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#238636] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#2ea043] sm:w-auto sm:py-1.5"
                     >
                       <Send className="h-3.5 w-3.5" /> Post Comment
                     </button>
@@ -1029,7 +1087,7 @@ export function MrViewer({
         )}
 
         {activeTab === 'commits' && (
-          <div className="h-full overflow-y-auto p-6">
+          <div className="h-full overflow-y-auto p-3 sm:p-6">
             <div className="mx-auto max-w-4xl space-y-2.5">
               {detail.commits.length === 0 ? (
                 <p className="text-center text-xs text-[#8b949e]">No commits available.</p>
@@ -1037,15 +1095,15 @@ export function MrViewer({
                 detail.commits.map((c) => (
                   <div
                     key={c.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#30363d] bg-[#0d1117] px-4 py-3"
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#30363d] bg-[#0d1117] px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-medium text-[#f0f6fc]">{c.title}</div>
+                      <div className="break-words text-sm font-medium text-[#f0f6fc] sm:truncate">{c.title}</div>
                       <div className="mt-0.5 text-[11px] text-[#8b949e]">
                         {c.authorName} · {formatRelativeTime(c.authoredDate)}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex shrink-0 items-center gap-2">
                       <code className="rounded border border-[#30363d] bg-[#161b22] px-2 py-0.5 font-mono text-xs text-[#58a6ff]">
                         {c.shortId}
                       </code>
@@ -1068,7 +1126,7 @@ export function MrViewer({
         )}
 
         {activeTab === 'pipelines' && (
-          <div className="h-full overflow-y-auto p-6">
+          <div className="h-full overflow-y-auto p-3 sm:p-6">
             <div className="mx-auto max-w-4xl space-y-2.5">
               {detail.pipelines.length === 0 ? (
                 <p className="text-center text-xs text-[#8b949e]">No CI/CD pipelines found for this MR.</p>
@@ -1076,14 +1134,14 @@ export function MrViewer({
                 detail.pipelines.map((p) => (
                   <div
                     key={p.id}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#30363d] bg-[#0d1117] px-4 py-3"
+                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-[#30363d] bg-[#0d1117] px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3"
                   >
-                    <div className="flex items-center gap-3">
-                      <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase ${getPipelineBadgeClass(p.status)}`}>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <span className={`shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold uppercase ${getPipelineBadgeClass(p.status)}`}>
                         {p.status}
                       </span>
-                      <div>
-                        <div className="font-mono text-xs text-[#f0f6fc]">#{p.id} · {p.ref}</div>
+                      <div className="min-w-0">
+                        <div className="truncate font-mono text-xs text-[#f0f6fc]">#{p.id} · {p.ref}</div>
                         <div className="text-[11px] text-[#8b949e]">
                           {p.sha.slice(0, 8)} · {formatRelativeTime(p.updatedAt || p.createdAt)}
                         </div>
@@ -1094,7 +1152,7 @@ export function MrViewer({
                         href={p.webUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-[#58a6ff] hover:underline"
+                        className="inline-flex shrink-0 items-center gap-1 text-xs text-[#58a6ff] hover:underline"
                       >
                         Open Pipeline <ExternalLink className="h-3 w-3" />
                       </a>

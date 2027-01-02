@@ -79,7 +79,7 @@ export async function addConnection(payload: {
 
 export async function updateConnection(
   id: string,
-  payload: { label?: string; defaultProject?: string }
+  payload: { label?: string; host?: string; defaultProject?: string; token?: string }
 ): Promise<GitLabConnection> {
   const res = await apiJson<{ connection: GitLabConnection }>(
     `/api/connections/${encodeURIComponent(id)}`,

@@ -9,6 +9,7 @@ import {
   Play,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Trash2,
   Clock,
   Sparkles,
@@ -67,6 +68,7 @@ export function MrExplorer({
   const [search, setSearch] = useState('');
   const [draftMode, setDraftMode] = useState<'any' | 'ready' | 'draft'>('any');
   const [page, setPage] = useState(1);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [items, setItems] = useState<MrListItem[]>([]);
   const [pagination, setPagination] = useState<PaginationMeta | null>(null);
@@ -154,30 +156,37 @@ export function MrExplorer({
   const showProjectQuickFix =
     (errorStatus === 403 || /403\s+Forbidden/i.test(error || '')) && !projectPath.trim();
 
+  const activeFilterCount =
+    (scope !== 'all' ? 1 : 0) +
+    (projectPath.trim() ? 1 : 0) +
+    (draftMode !== 'any' ? 1 : 0) +
+    (author.trim() ? 1 : 0) +
+    (groupPath.trim() ? 1 : 0);
+
   return (
-    <div className="mx-auto max-w-6xl space-y-6 p-5">
+    <div className="mx-auto max-w-6xl space-y-4 p-3 sm:space-y-6 sm:p-5">
       {/* Sample Preview / Onboarding Banner when not yet connected */}
       {(!isSignedIn || !activeConnection) && (
-        <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#388bfd]/30 bg-gradient-to-r from-[#161b22] to-[#0d1117] p-5">
+        <div className="flex flex-col justify-between gap-4 rounded-xl border border-[#388bfd]/30 bg-gradient-to-r from-[#161b22] to-[#0d1117] p-4 sm:p-5 md:flex-row md:items-center">
           <div className="max-w-xl">
             <div className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-[#58a6ff]">
               <Sparkles className="h-3.5 w-3.5" />
               Live Merge Request Workspace
             </div>
-            <h1 className="text-lg font-semibold text-[#f0f6fc]">
+            <h1 className="text-base font-semibold text-[#f0f6fc] sm:text-lg">
               Review open, merged, and closed MRs with automatic live updates
             </h1>
-            <p className="mt-1 text-sm text-[#8b949e]">
+            <p className="mt-1 text-xs text-[#8b949e] sm:text-sm">
               Watch active Merge Requests for new pushes automatically, compare earlier push versions,
               browse project issues, and keep review progress synced across devices.
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-2.5">
             <button
               type="button"
               onClick={() => onOpenMr({ projectPath: 'acme-labs/mr-watch', iid: 42, isDemo: true })}
-              className="inline-flex items-center gap-1.5 rounded-md border border-[#30363d] bg-[#21262d] px-4 py-2 text-xs font-semibold text-[#f0f6fc] hover:bg-[#30363d]"
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-md border border-[#30363d] bg-[#21262d] px-4 py-2 text-xs font-semibold text-[#f0f6fc] hover:bg-[#30363d] sm:w-auto"
             >
               <Play className="h-3.5 w-3.5 text-[#3fb950]" />
               Try Sample MR Viewer
@@ -186,7 +195,7 @@ export function MrExplorer({
               <button
                 type="button"
                 onClick={onRequireSignIn}
-                className="rounded-md bg-[#238636] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2ea043]"
+                className="w-full rounded-md bg-[#238636] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2ea043] sm:w-auto"
               >
                 Sign in with Google
               </button>
@@ -194,7 +203,7 @@ export function MrExplorer({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="rounded-md bg-[#1f6feb] px-4 py-2 text-xs font-semibold text-white hover:bg-[#388bfd]"
+                className="w-full rounded-md bg-[#1f6feb] px-4 py-2 text-xs font-semibold text-white hover:bg-[#388bfd] sm:w-auto"
               >
                 Connect GitLab Account
               </button>
@@ -210,7 +219,7 @@ export function MrExplorer({
             <Clock className="h-3.5 w-3.5" />
             <span>{pinnedHistory.length > 0 ? 'Pinned & Recently Viewed' : 'Recently Viewed'}</span>
           </div>
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
             {[...pinnedHistory, ...recentHistory].slice(0, 6).map((entry) => (
               <div
                 key={entry.id}
@@ -238,7 +247,7 @@ export function MrExplorer({
                     {entry.authorName || 'Unknown'} · {formatRelativeTime(entry.lastViewedAtMs)}
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1 opacity-70 group-hover:opacity-100">
+                <div className="flex shrink-0 items-center gap-1 sm:opacity-70 sm:group-hover:opacity-100">
                   <button
                     type="button"
                     onClick={(e) => {
@@ -246,7 +255,8 @@ export function MrExplorer({
                       onTogglePin(entry);
                     }}
                     title={entry.pinned ? 'Unpin' : 'Pin MR'}
-                    className="rounded p-1 text-[#8b949e] hover:bg-[#21262d] hover:text-[#e3b341]"
+                    aria-label={entry.pinned ? 'Unpin MR' : 'Pin MR'}
+                    className="rounded p-1.5 text-[#8b949e] hover:bg-[#21262d] hover:text-[#e3b341] sm:p-1"
                   >
                     {entry.pinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
                   </button>
@@ -257,7 +267,8 @@ export function MrExplorer({
                       onRemoveHistory(entry);
                     }}
                     title="Remove from history"
-                    className="rounded p-1 text-[#8b949e] hover:bg-[#21262d] hover:text-[#f85149]"
+                    aria-label="Remove from history"
+                    className="rounded p-1.5 text-[#8b949e] hover:bg-[#21262d] hover:text-[#f85149] sm:p-1"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -271,10 +282,10 @@ export function MrExplorer({
       {/* Merge Request Explorer */}
       {isSignedIn && activeConnection && (
         <section className="overflow-hidden rounded-xl border border-[#30363d] bg-[#0d1117]">
-          <div className="border-b border-[#21262d] p-4">
-            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="inline-flex overflow-hidden rounded-md border border-[#30363d] bg-[#161b22] text-xs">
+          <div className="space-y-3 border-b border-[#21262d] p-3 sm:p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-2 overflow-x-auto no-scrollbar">
+                <div className="inline-flex shrink-0 overflow-hidden rounded-md border border-[#30363d] bg-[#161b22] text-xs">
                   {(
                     [
                       ['opened', 'Open'],
@@ -290,7 +301,7 @@ export function MrExplorer({
                         setStateFilter(id);
                         setPage(1);
                       }}
-                      className={`px-3 py-1.5 font-medium transition-colors ${
+                      className={`px-2.5 py-1.5 font-medium transition-colors sm:px-3 ${
                         stateFilter === id
                           ? 'bg-[#1f6feb] text-white'
                           : 'text-[#8b949e] hover:bg-[#21262d] hover:text-[#f0f6fc]'
@@ -301,23 +312,55 @@ export function MrExplorer({
                   ))}
                 </div>
 
-                <span className="text-xs text-[#6e7681]">
-                  {pagination?.total ? `${pagination.total} total` : ''}
-                </span>
+                {pagination?.total ? (
+                  <span className="hidden text-xs text-[#6e7681] sm:inline">
+                    {pagination.total} total
+                  </span>
+                ) : null}
               </div>
 
               <button
                 type="button"
                 onClick={loadMrs}
-                className="inline-flex items-center gap-1.5 rounded-md border border-[#30363d] bg-[#161b22] px-3 py-1.5 text-xs text-[#c9d1d9] hover:bg-[#21262d]"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-[#30363d] bg-[#161b22] px-2.5 py-1.5 text-xs text-[#c9d1d9] hover:bg-[#21262d] sm:px-3"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-                Refresh
+                <span className="hidden sm:inline">Refresh</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-6">
-              <div className="relative lg:col-span-2">
+            {/* Search + mobile Filters toggle */}
+            <div className="flex items-center gap-2 sm:hidden">
+              <div className="relative flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6e7681]" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => {
+                    setSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Search MRs..."
+                  className="w-full rounded-md border border-[#30363d] bg-[#090d13] py-2 pl-8 pr-2 text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setFiltersOpen((v) => !v)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-medium ${
+                  filtersOpen || activeFilterCount > 0
+                    ? 'border-[#58a6ff]/50 bg-[#1f6feb]/15 text-[#58a6ff]'
+                    : 'border-[#30363d] bg-[#161b22] text-[#c9d1d9]'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                <span>Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}</span>
+              </button>
+            </div>
+
+            {/* Desktop full row + Mobile collapsible secondary filters */}
+            <div className={`${filtersOpen ? 'grid' : 'hidden'} grid-cols-1 gap-2 sm:grid sm:grid-cols-2 lg:grid-cols-6`}>
+              <div className="relative hidden sm:block lg:col-span-2">
                 <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6e7681]" />
                 <input
                   type="text"
@@ -337,7 +380,7 @@ export function MrExplorer({
                   setScope(e.target.value as UserPreferences['defaultMrScope']);
                   setPage(1);
                 }}
-                className="rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-1.5 text-xs text-[#f0f6fc]"
+                className="rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-2 text-xs text-[#f0f6fc] sm:py-1.5"
               >
                 <option value="all">All Accessible</option>
                 <option value="assigned_to_me">Assigned to Me</option>
@@ -353,8 +396,14 @@ export function MrExplorer({
                   onChange={(e) => setProjectInput(e.target.value)}
                   onBlur={() => handleApplyProject()}
                   placeholder="Project: group/repo"
-                  className="min-w-0 flex-1 rounded-md border border-[#30363d] bg-[#090d13] px-2 py-1.5 font-mono text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+                  className="min-w-0 flex-1 rounded-md border border-[#30363d] bg-[#090d13] px-2 py-2 font-mono text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none sm:py-1.5"
                 />
+                <button
+                  type="submit"
+                  className="shrink-0 rounded-md border border-[#30363d] bg-[#161b22] px-2.5 py-1.5 text-[11px] font-medium text-[#c9d1d9] sm:hidden"
+                >
+                  Apply
+                </button>
                 <datalist id="mr-project-options">
                   {projects.map((p) => (
                     <option key={p.id} value={p.pathWithNamespace} />
@@ -368,7 +417,7 @@ export function MrExplorer({
                   setDraftMode(e.target.value as 'any' | 'ready' | 'draft');
                   setPage(1);
                 }}
-                className="rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-1.5 text-xs text-[#f0f6fc]"
+                className="rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-2 text-xs text-[#f0f6fc] sm:py-1.5"
               >
                 <option value="any">Draft &amp; Ready</option>
                 <option value="ready">Ready Only</option>
@@ -384,7 +433,7 @@ export function MrExplorer({
                     setPage(1);
                   }}
                   placeholder="Author"
-                  className="w-1/2 rounded-md border border-[#30363d] bg-[#090d13] px-2 py-1.5 text-xs text-[#f0f6fc] placeholder-[#6e7681]"
+                  className="w-1/2 rounded-md border border-[#30363d] bg-[#090d13] px-2 py-2 text-xs text-[#f0f6fc] placeholder-[#6e7681] sm:py-1.5"
                 />
                 <input
                   type="text"
@@ -394,38 +443,38 @@ export function MrExplorer({
                     setPage(1);
                   }}
                   placeholder="Group"
-                  className="w-1/2 rounded-md border border-[#30363d] bg-[#090d13] px-2 py-1.5 text-xs text-[#f0f6fc] placeholder-[#6e7681]"
+                  className="w-1/2 rounded-md border border-[#30363d] bg-[#090d13] px-2 py-2 text-xs text-[#f0f6fc] placeholder-[#6e7681] sm:py-1.5"
                 />
               </div>
             </div>
           </div>
 
           {error && (
-            <div role="alert" className="m-4 space-y-3 rounded-md border border-[#f85149]/40 bg-[#f85149]/10 px-4 py-3 text-xs text-[#f85149]">
+            <div role="alert" className="m-3 space-y-3 rounded-md border border-[#f85149]/40 bg-[#f85149]/10 px-3.5 py-3 text-xs text-[#f85149] sm:m-4 sm:px-4">
               <div className="whitespace-pre-line">{error}</div>
 
               {showProjectQuickFix && (
                 <div className="space-y-2 rounded-md border border-[#30363d] bg-[#0d1117] p-3 text-[#c9d1d9]">
                   <div className="flex items-center gap-1.5 font-semibold text-[#f0f6fc]">
-                    <FolderGit2 className="h-3.5 w-3.5 text-[#58a6ff]" />
+                    <FolderGit2 className="h-3.5 w-3.5 shrink-0 text-[#58a6ff]" />
                     <span>Project-Scoped Token Quick Fix</span>
                   </div>
                   <p className="text-[11px] text-[#8b949e]">
                     Enter your project path (or paste a GitLab project/MR URL) to load its Merge Requests directly and save it as your default project.
                   </p>
-                  <form onSubmit={handleQuickProjectFix} className="flex flex-wrap gap-2">
+                  <form onSubmit={handleQuickProjectFix} className="flex flex-col gap-2 sm:flex-row">
                     <input
                       type="text"
                       required
                       value={quickProject}
                       onChange={(e) => setQuickProject(e.target.value)}
                       placeholder="group/project or https://gitlab.com/group/project"
-                      className="min-w-[220px] flex-1 rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-1.5 font-mono text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+                      className="min-w-0 flex-1 rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-2 font-mono text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none sm:py-1.5"
                     />
                     <button
                       type="submit"
                       disabled={savingDefault}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-[#1f6feb] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#388bfd] disabled:opacity-60"
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#1f6feb] px-3 py-2 text-xs font-semibold text-white hover:bg-[#388bfd] disabled:opacity-60 sm:w-auto sm:py-1.5"
                     >
                       {savingDefault && <Loader2 className="h-3 w-3 animate-spin" />}
                       <span>Load Project &amp; Save Default</span>
@@ -464,9 +513,9 @@ export function MrExplorer({
                       iid: mr.iid
                     })
                   }
-                  className="flex w-full flex-col gap-1.5 px-4 py-3.5 text-left transition-colors hover:bg-[#161b22]"
+                  className="flex w-full flex-col gap-1.5 px-3.5 py-3 text-left transition-colors hover:bg-[#161b22] sm:px-4 sm:py-3.5"
                 >
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                     <span className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold ${getStateBadgeClass(mr.state, mr.draft)}`}>
                       {getStateLabel(mr.state, mr.draft)}
                     </span>
@@ -478,7 +527,7 @@ export function MrExplorer({
                         {mr.mergeability.label}
                       </span>
                     )}
-                    <span className="min-w-0 flex-1 truncate text-sm font-medium text-[#f0f6fc]">
+                    <span className="min-w-0 flex-1 basis-full text-sm font-medium text-[#f0f6fc] sm:basis-auto sm:truncate">
                       {mr.title}
                     </span>
                     {mr.userNotesCount > 0 && (
@@ -490,12 +539,12 @@ export function MrExplorer({
 
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[#8b949e]">
                     <code className="font-mono text-[#58a6ff]">{mr.reference}</code>
-                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#c9d1d9]">
-                      <GitBranch className="h-3 w-3 text-[#6e7681]" />
-                      {mr.sourceBranch} → {mr.targetBranch}
+                    <span className="inline-flex max-w-full items-center gap-1 truncate font-mono text-[10px] text-[#c9d1d9]">
+                      <GitBranch className="h-3 w-3 shrink-0 text-[#6e7681]" />
+                      <span className="truncate">{mr.sourceBranch} → {mr.targetBranch}</span>
                     </span>
                     {mr.author && <span>by {mr.author.name}</span>}
-                    <span>updated {formatRelativeTime(mr.updatedAt)}</span>
+                    <span>{formatRelativeTime(mr.updatedAt)}</span>
                   </div>
                 </button>
               ))}
@@ -503,12 +552,12 @@ export function MrExplorer({
           )}
 
           {pagination && (pagination.prevPage || pagination.nextPage) && (
-            <div className="flex items-center justify-between border-t border-[#21262d] px-4 py-3 text-xs text-[#8b949e]">
+            <div className="flex items-center justify-between border-t border-[#21262d] px-3 py-3 text-xs text-[#8b949e] sm:px-4">
               <button
                 type="button"
                 disabled={!pagination.prevPage}
                 onClick={() => setPage(pagination.prevPage || 1)}
-                className="rounded border border-[#30363d] bg-[#161b22] px-3 py-1 disabled:opacity-40"
+                className="rounded border border-[#30363d] bg-[#161b22] px-3 py-1.5 disabled:opacity-40 sm:py-1"
               >
                 Previous
               </button>
@@ -520,7 +569,7 @@ export function MrExplorer({
                 type="button"
                 disabled={!pagination.nextPage}
                 onClick={() => setPage(pagination.nextPage || page + 1)}
-                className="rounded border border-[#30363d] bg-[#161b22] px-3 py-1 disabled:opacity-40"
+                className="rounded border border-[#30363d] bg-[#161b22] px-3 py-1.5 disabled:opacity-40 sm:py-1"
               >
                 Next
               </button>

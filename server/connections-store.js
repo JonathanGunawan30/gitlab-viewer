@@ -133,9 +133,10 @@ export async function createConnection(uid, { label, host, defaultProject = '', 
 }
 
 /**
- * Updates label and/or defaultProject on a user-owned connection.
+ * Updates label, host, defaultProject, optional rotated token, and refreshed user metadata
+ * on a user-owned connection while preserving connectionId and linked history/reviews.
  */
-export async function updateConnection(uid, connectionId, { label, defaultProject }) {
+export async function updateConnection(uid, connectionId, { label, host, defaultProject, token, user }) {
   if (!connectionId || typeof connectionId !== 'string') return null;
   const docRef = adminDb.collection(COLLECTION).doc(connectionId);
   const snap = await docRef.get();
@@ -148,8 +149,20 @@ export async function updateConnection(uid, connectionId, { label, defaultProjec
     const cleanLabel = String(label || '').trim().slice(0, 60);
     if (cleanLabel) updates.label = cleanLabel;
   }
+  if (host !== undefined) {
+    const cleanHost = String(host || '').trim().slice(0, 300);
+    if (cleanHost) updates.host = cleanHost;
+  }
   if (defaultProject !== undefined) {
     updates.defaultProject = String(defaultProject || '').trim().slice(0, 300);
+  }
+  if (token !== undefined && String(token).trim()) {
+    updates.token = String(token).trim();
+  }
+  if (user && typeof user === 'object') {
+    updates.gitlabUsername = user.username || '';
+    updates.gitlabName = user.name || '';
+    updates.gitlabAvatarUrl = user.avatarUrl || '';
   }
 
   await docRef.update(updates);

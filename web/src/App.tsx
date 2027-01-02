@@ -191,10 +191,10 @@ export function App() {
   }, [history, activeMr]);
 
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[#090d13] text-[#f0f6fc]">
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#090d13] text-[#f0f6fc]">
       {/* Global Top Bar */}
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#30363d] bg-[#0d1117] px-4 py-2.5">
-        <div className="flex items-center gap-3">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#30363d] bg-[#0d1117] px-3 py-2 sm:gap-3 sm:px-4 sm:py-2.5">
+        <div className="flex items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => setPage('mrs')}
@@ -203,7 +203,7 @@ export function App() {
             <span className="flex h-7 w-7 items-center justify-center rounded-md bg-[#1f6feb]/20 text-[#58a6ff]">
               <GitMerge className="h-4 w-4" />
             </span>
-            <span>GitLab Viewer</span>
+            <span className="hidden xs:inline sm:inline">GitLab Viewer</span>
           </button>
 
           <nav className="hidden items-center gap-1 sm:flex">
@@ -230,31 +230,34 @@ export function App() {
           </nav>
         </div>
 
-        {/* Quick Open MR URL / Short Ref */}
-        <form onSubmit={handleQuickOpen} className="relative flex flex-1 items-center max-w-md min-w-[200px]">
+        {/* Quick Open MR URL / Short Ref (full width row on mobile) */}
+        <form
+          onSubmit={handleQuickOpen}
+          className="relative order-3 flex w-full items-center md:order-none md:w-auto md:max-w-md md:flex-1"
+        >
           <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#6e7681]" />
           <input
             type="text"
             value={quickInput}
             onChange={(e) => setQuickInput(e.target.value)}
             placeholder="Paste MR URL or group/project!42..."
-            className="w-full rounded-md border border-[#30363d] bg-[#090d13] py-1.5 pl-8 pr-14 text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+            className="w-full rounded-md border border-[#30363d] bg-[#090d13] py-2 pl-8 pr-14 text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none sm:py-1.5"
           />
           <button
             type="submit"
-            className="absolute right-1 rounded bg-[#21262d] px-2 py-0.5 text-[10px] font-semibold text-[#c9d1d9] hover:bg-[#30363d]"
+            className="absolute right-1.5 rounded bg-[#21262d] px-2.5 py-1 text-[10px] font-semibold text-[#c9d1d9] hover:bg-[#30363d] sm:right-1 sm:py-0.5"
           >
             Open
           </button>
         </form>
 
         {/* Connection selector + Auth */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
           {connections.length > 0 && (
             <select
               value={activeConnection?.id || ''}
               onChange={(e) => setSelectedConnId(e.target.value)}
-              className="max-w-[160px] rounded-md border border-[#30363d] bg-[#161b22] px-2 py-1 text-xs text-[#f0f6fc]"
+              className="max-w-[125px] rounded-md border border-[#30363d] bg-[#161b22] px-2 py-1.5 text-xs text-[#f0f6fc] sm:max-w-[170px] sm:py-1"
               aria-label="Active GitLab connection"
             >
               {connections.map((c) => (
@@ -268,12 +271,12 @@ export function App() {
           {!authReady ? (
             <span className="text-xs text-[#6e7681]">...</span>
           ) : user ? (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5 sm:gap-2">
               {user.photoURL && (
                 <img
                   src={user.photoURL}
                   alt={user.displayName || 'User'}
-                  className="h-6 w-6 rounded-full border border-[#30363d]"
+                  className="h-7 w-7 rounded-full border border-[#30363d] sm:h-6 sm:w-6"
                 />
               )}
               <span className="hidden max-w-[120px] truncate text-xs text-[#c9d1d9] md:inline">
@@ -283,7 +286,8 @@ export function App() {
                 type="button"
                 onClick={() => signOutUser()}
                 title="Sign out"
-                className="rounded-md border border-[#30363d] bg-[#161b22] p-1.5 text-[#8b949e] hover:bg-[#21262d] hover:text-[#f0f6fc]"
+                aria-label="Sign out"
+                className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md border border-[#30363d] bg-[#161b22] p-1.5 text-[#8b949e] hover:bg-[#21262d] hover:text-[#f0f6fc]"
               >
                 <LogOut className="h-3.5 w-3.5" />
               </button>
@@ -292,48 +296,24 @@ export function App() {
             <button
               type="button"
               onClick={handleSignIn}
-              className="inline-flex items-center gap-1.5 rounded-md bg-[#238636] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2ea043]"
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md bg-[#238636] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2ea043]"
             >
               <LogIn className="h-3.5 w-3.5" />
-              Sign in with Google
+              <span className="hidden sm:inline">Sign in with Google</span>
+              <span className="sm:hidden">Sign in</span>
             </button>
           )}
         </div>
       </header>
 
-      {/* Mobile Nav */}
-      <div className="flex items-center justify-around border-b border-[#21262d] bg-[#0d1117] px-2 py-1.5 text-xs sm:hidden">
-        <button
-          type="button"
-          onClick={() => setPage('mrs')}
-          className={`flex items-center gap-1 rounded px-2 py-1 ${page === 'mrs' || page === 'viewer' ? 'bg-[#21262d] text-[#f0f6fc]' : 'text-[#8b949e]'}`}
-        >
-          <GitMerge className="h-3.5 w-3.5" /> MRs
-        </button>
-        <button
-          type="button"
-          onClick={() => setPage('issues')}
-          className={`flex items-center gap-1 rounded px-2 py-1 ${page === 'issues' ? 'bg-[#21262d] text-[#f0f6fc]' : 'text-[#8b949e]'}`}
-        >
-          <AlertCircle className="h-3.5 w-3.5" /> Issues
-        </button>
-        <button
-          type="button"
-          onClick={() => setPage('settings')}
-          className={`flex items-center gap-1 rounded px-2 py-1 ${page === 'settings' ? 'bg-[#21262d] text-[#f0f6fc]' : 'text-[#8b949e]'}`}
-        >
-          <Settings className="h-3.5 w-3.5" /> Settings
-        </button>
-      </div>
-
       {/* Inline Quick Open / Auth Banner */}
       {quickError && (
-        <div role="alert" className="border-b border-[#f85149]/30 bg-[#f85149]/10 px-4 py-1.5 text-xs text-[#f85149]">
+        <div role="alert" className="border-b border-[#f85149]/30 bg-[#f85149]/10 px-3 py-1.5 text-xs text-[#f85149] sm:px-4">
           {quickError}
         </div>
       )}
       {authBanner && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-[#d29922]/30 bg-[#d29922]/10 px-4 py-2 text-xs text-[#e3b341]">
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-[#d29922]/30 bg-[#d29922]/10 px-3 py-2 text-xs text-[#e3b341] sm:px-4">
           <span>{authBanner.message}</span>
           {authBanner.showExternalLink && (
             <a
@@ -408,6 +388,35 @@ export function App() {
           />
         )}
       </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <nav
+        aria-label="Mobile navigation"
+        className="flex shrink-0 items-center justify-around border-t border-[#30363d] bg-[#0d1117] pb-[env(safe-area-inset-bottom)] sm:hidden"
+      >
+        {(
+          [
+            ['mrs', 'MRs', GitMerge],
+            ['issues', 'Issues', AlertCircle],
+            ['settings', 'Settings', Settings]
+          ] as const
+        ).map(([id, label, Icon]) => {
+          const active = page === id || (id === 'mrs' && page === 'viewer');
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setPage(id)}
+              className={`flex flex-1 flex-col items-center gap-0.5 py-2 text-[11px] font-medium transition-colors ${
+                active ? 'text-[#58a6ff]' : 'text-[#8b949e]'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
     </div>
   );
 }

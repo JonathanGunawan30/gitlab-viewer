@@ -114,11 +114,32 @@ body {
   background-color: #090d13 !important;
   border-color: #21262d !important;
 }
-.d2h-file-side-diff {
-  overflow-x: auto;
-}
+.d2h-file-side-diff,
 .d2h-file-diff {
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 639px) {
+  .d2h-code-table {
+    font-size: 11.5px !important;
+    line-height: 1.45 !important;
+  }
+  .d2h-code-linenumber,
+  .d2h-code-side-linenumber {
+    font-size: 10px !important;
+    width: 34px !important;
+    min-width: 34px !important;
+    padding: 0 3px !important;
+  }
 }
 
 /* Transparency checkerboard for image diffs */

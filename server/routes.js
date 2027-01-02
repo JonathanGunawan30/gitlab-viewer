@@ -108,13 +108,43 @@ apiRouter.post('/connections', async (req, res) => {
 
 apiRouter.patch('/connections/:id', async (req, res) => {
   try {
+    const existing = await getConnectionForUser(req.user.uid, req.params.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Connection not found.' });
+      return;
+    }
+
     const updates = {};
     if (req.body?.label !== undefined) {
-      updates.label = String(req.body.label || '').trim().slice(0, 60);
+      const cleanLabel = String(req.body.label || '').trim().slice(0, 60);
+      if (cleanLabel) updates.label = cleanLabel;
     }
+
+    const nextDefaultProject = req.body?.defaultProject !== undefined
+      ? normalizeProjectPath(String(req.body.defaultProject || ''))
+      : (existing.defaultProject || '');
     if (req.body?.defaultProject !== undefined) {
-      updates.defaultProject = normalizeProjectPath(String(req.body.defaultProject || ''));
+      updates.defaultProject = nextDefaultProject;
     }
+
+    const nextHost = req.body?.host !== undefined && String(req.body.host).trim()
+      ? validateGitLabHostUrl(String(req.body.host).trim())
+      : existing.host;
+    const rawNewToken = req.body?.token !== undefined ? String(req.body.token || '').trim() : '';
+    const nextToken = rawNewToken || existing.token;
+    const needsVerify = nextHost !== existing.host || Boolean(rawNewToken);
+
+    if (needsVerify) {
+      const verified = await verifyGitLabConnection({
+        host: nextHost,
+        token: nextToken,
+        defaultProject: nextDefaultProject
+      });
+      updates.host = verified.host;
+      if (rawNewToken) updates.token = rawNewToken;
+      if (verified.user) updates.user = verified.user;
+    }
+
     const updated = await updateConnection(req.user.uid, req.params.id, updates);
     if (!updated) {
       res.status(404).json({ error: 'Connection not found.' });
@@ -122,7 +152,7 @@ apiRouter.patch('/connections/:id', async (req, res) => {
     }
     res.json({ connection: updated });
   } catch (err) {
-    sendError(res, err, 500);
+    sendError(res, err, 400);
   }
 });
 
