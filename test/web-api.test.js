@@ -13,6 +13,11 @@ import {
   listGitLabIssues,
   fetchGitLabUploadBinary
 } from '../src/gitlab.js';
+import {
+  DEFAULT_ALLOWED_EMAIL,
+  getAllowedEmails,
+  isAllowedUserEmail
+} from '../server/auth-policy.js';
 
 function createMockServer(handler) {
   return new Promise((resolve) => {
@@ -287,3 +292,31 @@ describe('Web API: MR listing, project-scoped token fallback, ETag snapshots, Is
     }
   });
 });
+
+describe('Web API: single-owner email allowlist policy', () => {
+  test('permits default owner email (case-insensitive) only when verified', () => {
+    assert.equal(DEFAULT_ALLOWED_EMAIL, 'jgunawan3005@gmail.com');
+    assert.equal(isAllowedUserEmail('jgunawan3005@gmail.com', true, ''), true);
+    assert.equal(isAllowedUserEmail('  JGunawan3005@Gmail.com ', true, ''), true);
+    assert.equal(isAllowedUserEmail('jgunawan3005@gmail.com', false, ''), false);
+    assert.equal(isAllowedUserEmail('jgunawan3005@gmail.com', undefined, ''), false);
+  });
+
+  test('rejects other emails, empty strings, and null values', () => {
+    assert.equal(isAllowedUserEmail('other@gmail.com', true, ''), false);
+    assert.equal(isAllowedUserEmail('jgunawan3005+alias@gmail.com', true, ''), false);
+    assert.equal(isAllowedUserEmail('', true, ''), false);
+    assert.equal(isAllowedUserEmail(null, true, ''), false);
+  });
+
+  test('supports comma-separated ALLOWED_EMAILS and falls back to default when empty', () => {
+    const customSet = getAllowedEmails(' Owner@Example.com , second@example.com , ');
+    assert.deepEqual([...customSet], ['owner@example.com', 'second@example.com']);
+    assert.equal(isAllowedUserEmail('owner@example.com', true, 'Owner@Example.com, second@example.com'), true);
+    assert.equal(isAllowedUserEmail('jgunawan3005@gmail.com', true, 'owner@example.com'), false);
+
+    const fallbackSet = getAllowedEmails('   ,  ');
+    assert.deepEqual([...fallbackSet], [DEFAULT_ALLOWED_EMAIL]);
+  });
+});
+

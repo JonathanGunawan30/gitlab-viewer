@@ -45,8 +45,14 @@ async function apiJson<T>(
 
   if (!res.ok) {
     const errMsg = typeof data.error === 'string' ? data.error : `Request failed (${res.status})`;
-    const err = new Error(errMsg) as Error & { status?: number; isInsufficientScope?: boolean; gitlabDetail?: string };
+    const err = new Error(errMsg) as Error & {
+      status?: number;
+      code?: string;
+      isInsufficientScope?: boolean;
+      gitlabDetail?: string;
+    };
     err.status = res.status;
+    if (typeof data.code === 'string' && data.code) err.code = data.code;
     if (data.isInsufficientScope) err.isInsufficientScope = true;
     if (typeof data.gitlabDetail === 'string' && data.gitlabDetail) err.gitlabDetail = data.gitlabDetail;
     throw err;
@@ -54,8 +60,15 @@ async function apiJson<T>(
   return data as T;
 }
 
+export async function verifyAuthSession(): Promise<{
+  ok: boolean;
+  user: { uid: string; email: string; name: string; picture: string };
+}> {
+  return apiJson('/api/auth/session', {}, true);
+}
+
 export async function fetchDemoMr(): Promise<MrDetailPayload> {
-  return apiJson<MrDetailPayload>('/api/demo/mr', {}, false);
+  return apiJson<MrDetailPayload>('/api/demo/mr', {}, true);
 }
 
 export async function fetchConnections(): Promise<GitLabConnection[]> {

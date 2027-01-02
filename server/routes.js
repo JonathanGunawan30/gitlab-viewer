@@ -52,17 +52,29 @@ async function resolveUserConnection(req, res) {
   return conn;
 }
 
-// Public health & interactive sample preview (no Firestore reads, no secrets)
+// Public health check only (no Firestore reads, no secrets)
 apiRouter.get('/health', (_req, res) => {
   res.json({ ok: true });
+});
+
+// Everything below requires verified, allowlisted Firebase Auth ID token
+apiRouter.use(requireAuth);
+
+apiRouter.get('/auth/session', (req, res) => {
+  res.json({
+    ok: true,
+    user: {
+      uid: req.user.uid,
+      email: req.user.email,
+      name: req.user.name,
+      picture: req.user.picture
+    }
+  });
 });
 
 apiRouter.get('/demo/mr', (_req, res) => {
   res.json(buildDemoMrPayload());
 });
-
-// Everything below requires verified Firebase Auth ID token
-apiRouter.use(requireAuth);
 
 // ---------------------------------------------------------------------------
 // GitLab Connections (server-only Firestore collection gitlab_connections)

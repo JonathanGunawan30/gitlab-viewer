@@ -19,7 +19,7 @@ rules_version = '2';
 //     defaultMrScope: all|assigned_to_me|created_by_me|reviews_for_me,
 //     createdAt: timestamp (immutable, == request.time on create), updatedAt: timestamp (== request.time).
 //
-// Access Matrix:
+// Access Matrix (isAuthenticated() strictly requires verified email jgunawan3005@gmail.com):
 //   gitlab_connections/{connectionId} -> get/list/create/update/delete: denied (server Admin SDK only).
 //   users/{userId}/mr_history/{mrKey} -> get/list/delete: isOwner(userId);
 //     create: isOwner(userId), owns connectionId, pinned == false, valid schema, server timestamps;
@@ -37,7 +37,9 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function isAuthenticated() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.email == 'jgunawan3005@gmail.com'
+        && request.auth.token.email_verified == true;
     }
 
     function isOwner(userId) {

@@ -2,6 +2,9 @@ import fs from 'node:fs';
 import { initializeApp, getApps } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { getFirestore } from 'firebase-admin/firestore';
+import { DEFAULT_ALLOWED_EMAIL, isAllowedUserEmail } from './auth-policy.js';
+
+export { DEFAULT_ALLOWED_EMAIL, isAllowedUserEmail };
 
 const configPath = new URL('../firebase-applet-config.json', import.meta.url);
 
@@ -45,6 +48,25 @@ export async function requireAuth(req, res, next) {
 
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
+    if (!isAllowedUserEmail(decoded.email, decoded.email_verified)) {
+      const normalizedEmail = String(decoded.email || '').trim().toLowerCase();
+      if (decoded.uid && normalizedEmail !== DEFAULT_ALLOWED_EMAIL) {
+        try {
+          adminAuth
+            .revokeRefreshTokens(decoded.uid)
+            .then(() => adminAuth.deleteUser(decoded.uid))
+            .catch(() => {});
+        } catch {
+          // Best-effort cleanup only; never mask the 403 response
+        }
+      }
+      res.status(403).json({
+        error: 'Access restricted. Only the authorized owner account can access this workspace.',
+        code: 'email_not_allowed'
+      });
+      return;
+    }
+
     req.user = {
       uid: decoded.uid,
       email: decoded.email || '',

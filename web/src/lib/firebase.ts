@@ -94,6 +94,14 @@ export async function signInWithGooglePopup(): Promise<{
   } catch (err: unknown) {
     const code = (err as { code?: string })?.code || '';
     const message = err instanceof Error ? err.message : 'Unable to sign in.';
+    if (code === 'auth/user-disabled' || code === 'auth/operation-not-allowed') {
+      return {
+        ok: false,
+        errorCode: code,
+        errorMessage: 'This account is not authorized to sign in to this workspace.',
+        needsExternalBrowser: false
+      };
+    }
     const popupIssues = new Set([
       'auth/popup-blocked',
       'auth/popup-closed-by-user',

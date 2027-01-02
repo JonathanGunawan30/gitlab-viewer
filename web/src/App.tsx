@@ -2,16 +2,13 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   AlertCircle,
-  ExternalLink,
   GitMerge,
-  LogIn,
   LogOut,
   Search,
   Settings
 } from 'lucide-react';
 import {
   auth,
-  getStandaloneBrowserUrl,
   isEmbeddedPreview,
   signInWithGooglePopup,
   signOutUser
@@ -24,11 +21,12 @@ import {
   subscribeUserPreferences,
   togglePinMrHistory
 } from './lib/firestore';
-import { fetchConnections, fetchProjects, parseMrUrl } from './lib/api';
+import { fetchConnections, fetchProjects, parseMrUrl, verifyAuthSession } from './lib/api';
 import { MrExplorer } from './pages/MrExplorer';
 import { MrViewer } from './pages/MrViewer';
 import { IssuesExplorer } from './pages/IssuesExplorer';
 import { SettingsPanel } from './pages/SettingsPanel';
+import { SignInPage, type SignInErrorState } from './pages/SignInPage';
 import type {
   ActiveMrTarget,
   GitLabConnection,
@@ -38,11 +36,13 @@ import type {
 } from './types';
 
 type PageId = 'mrs' | 'issues' | 'settings' | 'viewer';
+type AuthStatus = 'checking' | 'signed_out' | 'verifying' | 'authorized';
 
 export function App() {
   const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
-  const [authBanner, setAuthBanner] = useState<{ message: string; showExternalLink: boolean } | null>(null);
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
+  const [signingIn, setSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<SignInErrorState | null>(null);
 
   const [page, setPage] = useState<PageId>('mrs');
   const [activeMr, setActiveMr] = useState<ActiveMrTarget | null>(null);
@@ -83,64 +83,114 @@ export function App() {
     }
   }, []);
 
-  // Gate all user data & listeners inside onAuthStateChanged
+  // Gate all user data, API calls & listeners inside onAuthStateChanged + backend allowlist verification
   useEffect(() => {
     let unsubHistory: (() => void) | null = null;
     let unsubPrefs: (() => void) | null = null;
+    let activeRun = 0;
 
-    const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
+    const cleanupListeners = () => {
       unsubHistory?.();
       unsubPrefs?.();
       unsubHistory = null;
       unsubPrefs = null;
+    };
 
-      setUser(nextUser);
-      setAuthReady(true);
+    const unsubAuth = onAuthStateChanged(auth, async (nextUser) => {
+      const runId = ++activeRun;
+      cleanupListeners();
 
       if (!nextUser) {
+        setUser(null);
         setConnections([]);
         setSelectedConnId('');
         setProjects([]);
         setHistory([]);
         setPreferences(DEFAULT_PREFERENCES);
+        setActiveMr(null);
+        setAuthStatus('signed_out');
         return;
       }
 
-      setAuthBanner(null);
-      loadConnections();
+      setAuthStatus('verifying');
+      try {
+        await verifyAuthSession();
+        if (runId !== activeRun) return;
 
-      unsubHistory = subscribeMrHistory(nextUser.uid, setHistory);
-      unsubPrefs = subscribeUserPreferences(nextUser.uid, setPreferences);
+        setUser(nextUser);
+        setAuthError(null);
+        setAuthStatus('authorized');
+        loadConnections();
+
+        unsubHistory = subscribeMrHistory(nextUser.uid, setHistory);
+        unsubPrefs = subscribeUserPreferences(nextUser.uid, setPreferences);
+      } catch (err) {
+        if (runId !== activeRun) return;
+
+        const apiErr = err as Error & { status?: number; code?: string };
+        const rejectedByAllowlist = apiErr.status === 403 || apiErr.code === 'email_not_allowed';
+        setAuthError({
+          message: rejectedByAllowlist
+            ? 'Access restricted. Only the authorized owner account can access this workspace.'
+            : (apiErr.message || 'Unable to verify your session. Please try again.'),
+          rejectedEmail: rejectedByAllowlist ? (nextUser.email || undefined) : undefined
+        });
+        setUser(null);
+        setConnections([]);
+        setSelectedConnId('');
+        setProjects([]);
+        setHistory([]);
+        setPreferences(DEFAULT_PREFERENCES);
+        setActiveMr(null);
+        setAuthStatus('signed_out');
+        try {
+          await signOutUser();
+        } catch {
+          // Ignore sign-out errors after rejection
+        }
+      }
     });
 
     return () => {
-      unsubHistory?.();
-      unsubPrefs?.();
+      activeRun++;
+      cleanupListeners();
       unsubAuth();
     };
   }, [loadConnections]);
 
   useEffect(() => {
-    if (!user || !activeConnection) {
+    if (authStatus !== 'authorized' || !user || !activeConnection) {
       setProjects([]);
       return;
     }
     fetchProjects(activeConnection.id)
       .then(setProjects)
       .catch(() => setProjects([]));
-  }, [user, activeConnection?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [authStatus, user, activeConnection?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSignIn = useCallback(async (): Promise<boolean> => {
-    setAuthBanner(null);
-    const result = await signInWithGooglePopup();
-    if (!result.ok) {
-      setAuthBanner({
-        message: result.errorMessage || 'Google Sign-In could not be completed.',
-        showExternalLink: Boolean(result.needsExternalBrowser || isEmbeddedPreview())
-      });
-      return false;
+    setAuthError(null);
+    setSigningIn(true);
+    try {
+      const result = await signInWithGooglePopup();
+      if (!result.ok) {
+        setAuthError({
+          message: result.errorMessage || 'Google Sign-In could not be completed.',
+          showExternalLink: Boolean(result.needsExternalBrowser || isEmbeddedPreview())
+        });
+        return false;
+      }
+      return true;
+    } finally {
+      setSigningIn(false);
     }
-    return true;
+  }, []);
+
+  const handleSignOut = useCallback(async () => {
+    setAuthError(null);
+    setPage('mrs');
+    setActiveMr(null);
+    await signOutUser();
   }, []);
 
   const handleOpenMr = (target: ActiveMrTarget) => {
@@ -189,6 +239,17 @@ export function App() {
       ) || null
     );
   }, [history, activeMr]);
+
+  if (authStatus !== 'authorized' || !user) {
+    return (
+      <SignInPage
+        status={authStatus === 'authorized' ? 'signed_out' : authStatus}
+        signingIn={signingIn}
+        error={authError}
+        onSignIn={handleSignIn}
+      />
+    );
+  }
 
   return (
     <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#090d13] text-[#f0f6fc]">
@@ -268,63 +329,34 @@ export function App() {
             </select>
           )}
 
-          {!authReady ? (
-            <span className="text-xs text-[#6e7681]">...</span>
-          ) : user ? (
-            <div className="flex items-center gap-1.5 sm:gap-2">
-              {user.photoURL && (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName || 'User'}
-                  className="h-7 w-7 rounded-full border border-[#30363d] sm:h-6 sm:w-6"
-                />
-              )}
-              <span className="hidden max-w-[120px] truncate text-xs text-[#c9d1d9] md:inline">
-                {user.displayName || user.email}
-              </span>
-              <button
-                type="button"
-                onClick={() => signOutUser()}
-                title="Sign out"
-                aria-label="Sign out"
-                className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md border border-[#30363d] bg-[#161b22] p-1.5 text-[#8b949e] hover:bg-[#21262d] hover:text-[#f0f6fc]"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {user.photoURL && (
+              <img
+                src={user.photoURL}
+                alt={user.displayName || 'User'}
+                className="h-7 w-7 rounded-full border border-[#30363d] sm:h-6 sm:w-6"
+              />
+            )}
+            <span className="hidden max-w-[120px] truncate text-xs text-[#c9d1d9] md:inline">
+              {user.displayName || user.email}
+            </span>
             <button
               type="button"
-              onClick={handleSignIn}
-              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md bg-[#238636] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2ea043]"
+              onClick={handleSignOut}
+              title="Sign out"
+              aria-label="Sign out"
+              className="flex min-h-[32px] min-w-[32px] items-center justify-center rounded-md border border-[#30363d] bg-[#161b22] p-1.5 text-[#8b949e] hover:bg-[#21262d] hover:text-[#f0f6fc]"
             >
-              <LogIn className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Sign in with Google</span>
-              <span className="sm:hidden">Sign in</span>
+              <LogOut className="h-3.5 w-3.5" />
             </button>
-          )}
+          </div>
         </div>
       </header>
 
-      {/* Inline Quick Open / Auth Banner */}
+      {/* Inline Quick Open Error Banner */}
       {quickError && (
         <div role="alert" className="border-b border-[#f85149]/30 bg-[#f85149]/10 px-3 py-1.5 text-xs text-[#f85149] sm:px-4">
           {quickError}
-        </div>
-      )}
-      {authBanner && (
-        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 border-b border-[#d29922]/30 bg-[#d29922]/10 px-3 py-2 text-xs text-[#e3b341] sm:px-4">
-          <span>{authBanner.message}</span>
-          {authBanner.showExternalLink && (
-            <a
-              href={getStandaloneBrowserUrl()}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1 rounded bg-[#21262d] px-2.5 py-1 text-[11px] font-semibold text-[#f0f6fc] hover:bg-[#30363d]"
-            >
-              Open in Browser to Sign In <ExternalLink className="h-3 w-3" />
-            </a>
-          )}
         </div>
       )}
 
