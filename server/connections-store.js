@@ -27,6 +27,7 @@ function toPublicConnection(id, data) {
     id,
     label: data.label || data.host || 'GitLab',
     host: data.host || '',
+    defaultProject: data.defaultProject || '',
     gitlabUsername: data.gitlabUsername || '',
     gitlabName: data.gitlabName || '',
     gitlabAvatarUrl: data.gitlabAvatarUrl || '',
@@ -88,7 +89,7 @@ export async function getDefaultConnection(uid) {
 /**
  * Saves a verified GitLab connection for the user.
  */
-export async function createConnection(uid, { label, host, token, user, isDefault }) {
+export async function createConnection(uid, { label, host, defaultProject = '', token, user, isDefault }) {
   const existingSnap = await adminDb
     .collection(COLLECTION)
     .where('ownerId', '==', uid)
@@ -111,6 +112,7 @@ export async function createConnection(uid, { label, host, token, user, isDefaul
     ownerId: uid,
     label: (label && String(label).trim()) || new URL(host).hostname,
     host,
+    defaultProject: String(defaultProject || '').trim().slice(0, 300),
     token: token.trim(),
     gitlabUsername: user?.username || '',
     gitlabName: user?.name || '',
@@ -126,6 +128,34 @@ export async function createConnection(uid, { label, host, token, user, isDefaul
   return toPublicConnection(newRef.id, {
     ...record,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  });
+}
+
+/**
+ * Updates label and/or defaultProject on a user-owned connection.
+ */
+export async function updateConnection(uid, connectionId, { label, defaultProject }) {
+  if (!connectionId || typeof connectionId !== 'string') return null;
+  const docRef = adminDb.collection(COLLECTION).doc(connectionId);
+  const snap = await docRef.get();
+  if (!snap.exists) return null;
+  const data = snap.data();
+  if (!data || data.ownerId !== uid) return null;
+
+  const updates = { updatedAt: FieldValue.serverTimestamp() };
+  if (label !== undefined) {
+    const cleanLabel = String(label || '').trim().slice(0, 60);
+    if (cleanLabel) updates.label = cleanLabel;
+  }
+  if (defaultProject !== undefined) {
+    updates.defaultProject = String(defaultProject || '').trim().slice(0, 300);
+  }
+
+  await docRef.update(updates);
+  return toPublicConnection(snap.id, {
+    ...data,
+    ...updates,
     updatedAt: new Date().toISOString()
   });
 }

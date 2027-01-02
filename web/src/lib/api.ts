@@ -45,8 +45,10 @@ async function apiJson<T>(
 
   if (!res.ok) {
     const errMsg = typeof data.error === 'string' ? data.error : `Request failed (${res.status})`;
-    const err = new Error(errMsg) as Error & { status?: number };
+    const err = new Error(errMsg) as Error & { status?: number; isInsufficientScope?: boolean; gitlabDetail?: string };
     err.status = res.status;
+    if (data.isInsufficientScope) err.isInsufficientScope = true;
+    if (typeof data.gitlabDetail === 'string' && data.gitlabDetail) err.gitlabDetail = data.gitlabDetail;
     throw err;
   }
   return data as T;
@@ -64,6 +66,7 @@ export async function fetchConnections(): Promise<GitLabConnection[]> {
 export async function addConnection(payload: {
   label: string;
   host: string;
+  defaultProject?: string;
   token: string;
   isDefault: boolean;
 }): Promise<GitLabConnection> {
@@ -71,6 +74,20 @@ export async function addConnection(payload: {
     method: 'POST',
     body: JSON.stringify(payload)
   });
+  return res.connection;
+}
+
+export async function updateConnection(
+  id: string,
+  payload: { label?: string; defaultProject?: string }
+): Promise<GitLabConnection> {
+  const res = await apiJson<{ connection: GitLabConnection }>(
+    `/api/connections/${encodeURIComponent(id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload)
+    }
+  );
   return res.connection;
 }
 

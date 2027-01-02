@@ -361,6 +361,7 @@ export function App() {
               onOpenMr={handleOpenMr}
               onOpenSettings={() => setPage('settings')}
               onRequireSignIn={handleSignIn}
+              onConnectionsChanged={loadConnections}
               onTogglePin={(entry) => togglePinMrHistory(entry.ownerId, entry.id, !entry.pinned)}
               onRemoveHistory={(entry) => removeMrHistory(entry.ownerId, entry.id)}
             />
@@ -374,6 +375,7 @@ export function App() {
             projects={projects}
             onOpenMr={handleOpenMr}
             onOpenSettings={() => setPage('settings')}
+            onConnectionsChanged={loadConnections}
             onRequireSignIn={handleSignIn}
           />
         )}

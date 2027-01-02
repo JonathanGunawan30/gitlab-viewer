@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   GitBranch,
   GitMerge,
@@ -11,9 +11,10 @@ import {
   Search,
   Trash2,
   Clock,
-  Sparkles
+  Sparkles,
+  FolderGit2
 } from 'lucide-react';
-import { fetchMergeRequests } from '../lib/api';
+import { fetchMergeRequests, updateConnection } from '../lib/api';
 import {
   formatRelativeTime,
   getMergeabilityClass,
@@ -39,6 +40,7 @@ interface MrExplorerProps {
   onOpenMr: (target: ActiveMrTarget) => void;
   onOpenSettings: () => void;
   onRequireSignIn: () => Promise<boolean>;
+  onConnectionsChanged: () => Promise<void>;
   onTogglePin: (entry: MrHistoryEntry) => Promise<void>;
   onRemoveHistory: (entry: MrHistoryEntry) => Promise<void>;
 }
@@ -52,12 +54,14 @@ export function MrExplorer({
   onOpenMr,
   onOpenSettings,
   onRequireSignIn,
+  onConnectionsChanged,
   onTogglePin,
   onRemoveHistory
 }: MrExplorerProps) {
   const [stateFilter, setStateFilter] = useState<'opened' | 'merged' | 'closed' | 'all'>('opened');
   const [scope, setScope] = useState<UserPreferences['defaultMrScope']>(preferences.defaultMrScope);
-  const [projectPath, setProjectPath] = useState('');
+  const [projectInput, setProjectInput] = useState(activeConnection?.defaultProject || '');
+  const [projectPath, setProjectPath] = useState(activeConnection?.defaultProject || '');
   const [groupPath, setGroupPath] = useState('');
   const [author, setAuthor] = useState('');
   const [search, setSearch] = useState('');
@@ -68,15 +72,27 @@ export function MrExplorer({
   const [pagination, setPagination] = useState<PaginationMeta | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
+
+  const [quickProject, setQuickProject] = useState('');
+  const [savingDefault, setSavingDefault] = useState(false);
 
   useEffect(() => {
     setScope(preferences.defaultMrScope);
   }, [preferences.defaultMrScope]);
 
+  useEffect(() => {
+    const def = activeConnection?.defaultProject || '';
+    setProjectPath(def);
+    setProjectInput(def);
+    setPage(1);
+  }, [activeConnection?.id, activeConnection?.defaultProject]);
+
   const loadMrs = useCallback(async () => {
     if (!activeConnection) return;
     setLoading(true);
     setError(null);
+    setErrorStatus(null);
     try {
       const draft = draftMode === 'draft' ? true : draftMode === 'ready' ? false : null;
       const res = await fetchMergeRequests({
@@ -94,7 +110,9 @@ export function MrExplorer({
       setItems(res.items);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load merge requests.');
+      const e = err as Error & { status?: number };
+      setError(e.message || 'Failed to load merge requests.');
+      setErrorStatus(e.status || null);
     } finally {
       setLoading(false);
     }
@@ -104,8 +122,37 @@ export function MrExplorer({
     loadMrs();
   }, [loadMrs]);
 
+  const handleApplyProject = (e?: FormEvent) => {
+    e?.preventDefault();
+    setProjectPath(projectInput.trim());
+    setPage(1);
+  };
+
+  const handleQuickProjectFix = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeConnection || !quickProject.trim()) return;
+    setSavingDefault(true);
+    try {
+      const updated = await updateConnection(activeConnection.id, {
+        defaultProject: quickProject.trim()
+      });
+      const resolved = updated.defaultProject || quickProject.trim();
+      setProjectInput(resolved);
+      setProjectPath(resolved);
+      setQuickProject('');
+      setPage(1);
+      await onConnectionsChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save default project.');
+    } finally {
+      setSavingDefault(false);
+    }
+  };
+
   const pinnedHistory = history.filter((h) => h.pinned);
   const recentHistory = history.filter((h) => !h.pinned).slice(0, 8);
+  const showProjectQuickFix =
+    (errorStatus === 403 || /403\s+Forbidden/i.test(error || '')) && !projectPath.trim();
 
   return (
     <div className="mx-auto max-w-6xl space-y-6 p-5">
@@ -298,21 +345,22 @@ export function MrExplorer({
                 <option value="created_by_me">Created by Me</option>
               </select>
 
-              <select
-                value={projectPath}
-                onChange={(e) => {
-                  setProjectPath(e.target.value);
-                  setPage(1);
-                }}
-                className="rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-1.5 text-xs text-[#f0f6fc]"
-              >
-                <option value="">All Projects</option>
-                {projects.map((p) => (
-                  <option key={p.id} value={p.pathWithNamespace}>
-                    {p.pathWithNamespace}
-                  </option>
-                ))}
-              </select>
+              <form onSubmit={handleApplyProject} className="flex gap-1">
+                <input
+                  type="text"
+                  list="mr-project-options"
+                  value={projectInput}
+                  onChange={(e) => setProjectInput(e.target.value)}
+                  onBlur={() => handleApplyProject()}
+                  placeholder="Project: group/repo"
+                  className="min-w-0 flex-1 rounded-md border border-[#30363d] bg-[#090d13] px-2 py-1.5 font-mono text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+                />
+                <datalist id="mr-project-options">
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.pathWithNamespace} />
+                  ))}
+                </datalist>
+              </form>
 
               <select
                 value={draftMode}
@@ -353,8 +401,43 @@ export function MrExplorer({
           </div>
 
           {error && (
-            <div role="alert" className="m-4 rounded-md border border-[#f85149]/40 bg-[#f85149]/10 px-3 py-2 text-xs text-[#f85149]">
-              {error}
+            <div role="alert" className="m-4 space-y-3 rounded-md border border-[#f85149]/40 bg-[#f85149]/10 px-4 py-3 text-xs text-[#f85149]">
+              <div className="whitespace-pre-line">{error}</div>
+
+              {showProjectQuickFix && (
+                <div className="space-y-2 rounded-md border border-[#30363d] bg-[#0d1117] p-3 text-[#c9d1d9]">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#f0f6fc]">
+                    <FolderGit2 className="h-3.5 w-3.5 text-[#58a6ff]" />
+                    <span>Project-Scoped Token Quick Fix</span>
+                  </div>
+                  <p className="text-[11px] text-[#8b949e]">
+                    Enter your project path (or paste a GitLab project/MR URL) to load its Merge Requests directly and save it as your default project.
+                  </p>
+                  <form onSubmit={handleQuickProjectFix} className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={quickProject}
+                      onChange={(e) => setQuickProject(e.target.value)}
+                      placeholder="group/project or https://gitlab.com/group/project"
+                      className="min-w-[220px] flex-1 rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-1.5 font-mono text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingDefault}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#1f6feb] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#388bfd] disabled:opacity-60"
+                    >
+                      {savingDefault && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span>Load Project &amp; Save Default</span>
+                    </button>
+                  </form>
+                  <p className="text-[11px] text-[#8b949e]">
+                    Required scopes: Classic PAT needs <code className="rounded bg-[#161b22] px-1 text-[#c9d1d9]">read_api</code> +{' '}
+                    <code className="rounded bg-[#161b22] px-1 text-[#c9d1d9]">read_repository</code>; Fine-Grained PAT needs Project{' '}
+                    <strong>Merge Request: Read</strong> + <strong>Repository: Read</strong>.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

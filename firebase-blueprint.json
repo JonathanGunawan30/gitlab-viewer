@@ -8,6 +8,7 @@
         "ownerId": { "type": "string", "maxLength": 128 },
         "label": { "type": "string", "maxLength": 60 },
         "host": { "type": "string", "maxLength": 300 },
+        "defaultProject": { "type": "string", "maxLength": 300 },
         "token": { "type": "string", "maxLength": 512 },
         "gitlabUsername": { "type": "string", "maxLength": 120 },
         "gitlabName": { "type": "string", "maxLength": 120 },

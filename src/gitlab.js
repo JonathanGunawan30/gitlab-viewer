@@ -348,38 +348,64 @@ export async function fetchDiffsData(client, apiBase, mrData, onProgress) {
  * @param {string} cleanHost
  * @returns {Error}
  */
-function formatGitLabApiError(err, cleanHost) {
+export function formatGitLabApiError(err, cleanHost, context = '') {
   const status = err.response?.status;
+  const { text: serverDetail, isInsufficientScope } = extractServerErrorDetail(err.response?.data);
+  const detailSuffix = serverDetail ? ` — ${serverDetail}` : '';
+
+  const attachMeta = (error) => {
+    if (status) error.status = status;
+    if (serverDetail) error.gitlabDetail = serverDetail;
+    if (isInsufficientScope) error.isInsufficientScope = true;
+    return error;
+  };
+
   if (status === 401) {
-    return new Error(
-      'GitLab API Error: 401 Unauthorized.\n' +
+    return attachMeta(new Error(
+      `GitLab API Error: 401 Unauthorized.${detailSuffix}\n` +
       'Your GitLab Personal Access Token (PAT) is invalid or expired.\n' +
-      'Update it using: mr-view config set-token <YOUR_TOKEN>'
-    );
+      'Update it in Settings (or via: mr-view config set-token <YOUR_TOKEN>).'
+    ));
   }
   if (status === 404) {
-    return new Error(
-      'GitLab API Error: 404 Not Found.\n' +
+    return attachMeta(new Error(
+      `GitLab API Error: 404 Not Found.${detailSuffix}\n` +
       'Project or Merge Request was not found, or your token lacks permission to view this private repo.\n' +
       'Ensure the token has "read_api" or "api" scope with access to this project.'
-    );
+    ));
   }
   if (status === 403) {
-    return new Error(
-      'GitLab API Error: 403 Forbidden.\n' +
-      'Your token does not have permission to access this Merge Request.'
-    );
+    if (context === 'global_mrs') {
+      return attachMeta(new Error(
+        `GitLab API Error: 403 Forbidden${detailSuffix}\n` +
+        'Global Merge Request listing is not permitted with this token. ' +
+        'If using a Fine-Grained or Project Access Token, enter a specific Project Path (e.g. group/project). ' +
+        'If using a Classic PAT, ensure the "read_api" scope is enabled.'
+      ));
+    }
+    if (context === 'global_issues') {
+      return attachMeta(new Error(
+        `GitLab API Error: 403 Forbidden${detailSuffix}\n` +
+        'Global Issue listing is not permitted with this token. ' +
+        'If using a Fine-Grained or Project Access Token, enter a specific Project Path (e.g. group/project). ' +
+        'If using a Classic PAT, ensure the "read_api" scope is enabled.'
+      ));
+    }
+    return attachMeta(new Error(
+      `GitLab API Error: 403 Forbidden.${detailSuffix}\n` +
+      'Your token does not have permission to access this resource. Check token scopes ("read_api" / "Merge Request: Read") and project membership.'
+    ));
   }
   if (status === 429) {
-    return new Error(
-      'GitLab API Error: 429 Too Many Requests.\n' +
+    return attachMeta(new Error(
+      `GitLab API Error: 429 Too Many Requests.${detailSuffix}\n` +
       'Rate limit exceeded on GitLab. Please wait a moment and try again.'
-    );
+    ));
   }
   if (status >= 500 && status < 600) {
-    return new Error(
-      `GitLab Server Error (${status}): The GitLab server at "${cleanHost}" returned an internal error. Please try again later.`
-    );
+    return attachMeta(new Error(
+      `GitLab Server Error (${status}): The GitLab server at "${cleanHost}" returned an internal error. Please try again later.${detailSuffix}`
+    ));
   }
 
   const sslCodes = [
@@ -390,24 +416,24 @@ function formatGitLabApiError(err, cleanHost) {
     'CERT_HAS_EXPIRED'
   ];
   if (sslCodes.includes(err.code)) {
-    return new Error(
+    return attachMeta(new Error(
       `GitLab SSL Certificate Error (${err.code}).\n` +
       'If using self-hosted GitLab with an internal/custom CA, set the NODE_EXTRA_CA_CERTS environment variable.'
-    );
+    ));
   }
   if (err.code === 'ECONNABORTED' || err.code === 'ETIMEDOUT') {
-    return new Error(
+    return attachMeta(new Error(
       `GitLab Request Timeout (${err.code}): The request to "${cleanHost}" timed out after 30 seconds.\n` +
       'Please check your network connection or VPN.'
-    );
+    ));
   }
   if (err.code === 'ENOTFOUND') {
-    return new Error(`GitLab Host Error: Cannot resolve domain "${cleanHost}". Please check your internet connection or host URL.`);
+    return attachMeta(new Error(`GitLab Host Error: Cannot resolve domain "${cleanHost}". Please check your internet connection or host URL.`));
   }
   if (err.code === 'ECONNREFUSED') {
-    return new Error(`GitLab Connection Refused: Could not connect to "${cleanHost}".`);
+    return attachMeta(new Error(`GitLab Connection Refused: Could not connect to "${cleanHost}".`));
   }
-  return new Error(`GitLab API Error: ${err.message} (${status || err.code || 'network error'})`);
+  return attachMeta(new Error(`GitLab API Error: ${err.message} (${status || err.code || 'network error'})`));
 }
 
 /**
@@ -1257,20 +1283,55 @@ function mapUserSummary(user) {
 }
 
 /**
- * Verifies GitLab host + PAT connectivity via GET /api/v4/user.
- * @param {{ host: string, token: string }} params
+ * Normalizes a GitLab project path from plain path ("group/project"), short ref ("group/project!42"),
+ * or full GitLab URL ("https://gitlab.com/group/project/-/merge_requests/42").
+ * @param {string} input
+ * @returns {string}
  */
-export async function verifyGitLabConnection({ host, token }) {
+export function normalizeProjectPath(input) {
+  if (!input || typeof input !== 'string') return '';
+  let raw = input.trim();
+  if (!raw) return '';
+
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw);
+      raw = u.pathname;
+    } catch {
+      return '';
+    }
+  }
+
+  raw = raw
+    .replace(/^\/+|\/+$/g, '')
+    .replace(/\.git$/i, '')
+    .replace(/[!#]\d+$/, '')
+    .replace(/(?:\/-)?\/(?:merge_requests|issues|tree|blob|commits|pipelines|graphs)(?:\/.*)?$/i, '')
+    .replace(/\/+$/, '');
+
+  if (!raw || raw.includes('..') || raw.includes(' ')) return '';
+  return raw;
+}
+
+/**
+ * Verifies GitLab host + PAT connectivity via GET /api/v4/user.
+ * If GET /api/v4/user returns 403 and defaultProject is provided, falls back to verifying
+ * project MR access so Project Access Tokens / Fine-Grained PATs work seamlessly.
+ * @param {{ host: string, token: string, defaultProject?: string }} params
+ */
+export async function verifyGitLabConnection({ host, token, defaultProject = '' }) {
   const cleanHost = validateGitLabHostUrl(host);
   if (!token || typeof token !== 'string' || !token.trim()) {
     throw new Error('GitLab Personal Access Token is required.');
   }
+  const cleanProject = normalizeProjectPath(defaultProject);
   const client = createClient(token.trim());
   try {
     const res = await client.get(`${cleanHost}/api/v4/user`);
     const u = res.data || {};
     return {
       host: cleanHost,
+      defaultProject: cleanProject,
       user: {
         id: u.id,
         username: u.username || '',
@@ -1280,6 +1341,26 @@ export async function verifyGitLabConnection({ host, token }) {
       }
     };
   } catch (err) {
+    if (err?.response?.status === 403 && cleanProject) {
+      try {
+        await client.get(`${cleanHost}/api/v4/projects/${encodeURIComponent(cleanProject)}/merge_requests`, {
+          params: { per_page: 1 }
+        });
+        return {
+          host: cleanHost,
+          defaultProject: cleanProject,
+          user: {
+            id: null,
+            username: 'project-token',
+            name: cleanProject,
+            avatarUrl: '',
+            webUrl: ''
+          }
+        };
+      } catch (projectErr) {
+        throw formatGitLabApiError(projectErr, cleanHost, 'project_mrs');
+      }
+    }
     throw formatGitLabApiError(err, cleanHost);
   }
 }
@@ -1362,22 +1443,30 @@ export async function listMergeRequests({
   const safeScope = allowedScopes.has(scope) ? scope : 'all';
   const safePage = Math.max(1, parseInt(String(page), 10) || 1);
   const safePerPage = Math.min(Math.max(1, parseInt(String(perPage), 10) || 20), 100);
+  const cleanProject = normalizeProjectPath(projectPath);
+  const cleanGroup = !cleanProject ? normalizeProjectPath(groupPath) : '';
 
   let endpoint = `${cleanHost}/api/v4/merge_requests`;
-  if (projectPath && projectPath.trim()) {
-    endpoint = `${cleanHost}/api/v4/projects/${encodeURIComponent(projectPath.trim())}/merge_requests`;
-  } else if (groupPath && groupPath.trim()) {
-    endpoint = `${cleanHost}/api/v4/groups/${encodeURIComponent(groupPath.trim())}/merge_requests`;
+  let errorContext = 'global_mrs';
+  if (cleanProject) {
+    endpoint = `${cleanHost}/api/v4/projects/${encodeURIComponent(cleanProject)}/merge_requests`;
+    errorContext = 'project_mrs';
+  } else if (cleanGroup) {
+    endpoint = `${cleanHost}/api/v4/groups/${encodeURIComponent(cleanGroup)}/merge_requests`;
+    errorContext = 'group_mrs';
   }
 
   const params = {
     state: safeState,
-    scope: safeScope,
     page: safePage,
     per_page: safePerPage,
     order_by: orderBy === 'created_at' ? 'created_at' : 'updated_at',
     sort: sort === 'asc' ? 'asc' : 'desc'
   };
+  // Omit scope=all on project-scoped endpoints for compatibility with Project Access Tokens / Fine-Grained PATs
+  if (!cleanProject || safeScope !== 'all') {
+    params.scope = safeScope;
+  }
   if (search && search.trim()) params.search = search.trim();
   if (authorUsername && authorUsername.trim()) params.author_username = authorUsername.trim();
   if (draft === true) params.wip = 'yes';
@@ -1387,7 +1476,7 @@ export async function listMergeRequests({
     const res = await client.get(endpoint, { params });
     const rows = Array.isArray(res.data) ? res.data : [];
     const items = rows.map(mr => {
-      const resolvedProject = (projectPath && projectPath.trim()) || extractProjectPath(mr);
+      const resolvedProject = cleanProject || extractProjectPath(mr);
       return {
         id: mr.id,
         iid: mr.iid,
@@ -1420,7 +1509,7 @@ export async function listMergeRequests({
       pagination: parsePaginationHeaders(res.headers, safePage, safePerPage)
     };
   } catch (err) {
-    throw formatGitLabApiError(err, cleanHost);
+    throw formatGitLabApiError(err, cleanHost, errorContext);
   }
 }
 
@@ -1726,22 +1815,29 @@ export async function listGitLabIssues({
   const safeScope = allowedScopes.has(scope) ? scope : 'all';
   const safePage = Math.max(1, parseInt(String(page), 10) || 1);
   const safePerPage = Math.min(Math.max(1, parseInt(String(perPage), 10) || 20), 100);
+  const cleanProject = normalizeProjectPath(projectPath);
+  const cleanGroup = !cleanProject ? normalizeProjectPath(groupPath) : '';
 
   let endpoint = `${cleanHost}/api/v4/issues`;
-  if (projectPath && projectPath.trim()) {
-    endpoint = `${cleanHost}/api/v4/projects/${encodeURIComponent(projectPath.trim())}/issues`;
-  } else if (groupPath && groupPath.trim()) {
-    endpoint = `${cleanHost}/api/v4/groups/${encodeURIComponent(groupPath.trim())}/issues`;
+  let errorContext = 'global_issues';
+  if (cleanProject) {
+    endpoint = `${cleanHost}/api/v4/projects/${encodeURIComponent(cleanProject)}/issues`;
+    errorContext = 'project_issues';
+  } else if (cleanGroup) {
+    endpoint = `${cleanHost}/api/v4/groups/${encodeURIComponent(cleanGroup)}/issues`;
+    errorContext = 'group_issues';
   }
 
   const params = {
     state: safeState,
-    scope: safeScope,
     page: safePage,
     per_page: safePerPage,
     order_by: 'updated_at',
     sort: 'desc'
   };
+  if (!cleanProject || safeScope !== 'all') {
+    params.scope = safeScope;
+  }
   if (search && search.trim()) params.search = search.trim();
   if (labels && labels.trim()) params.labels = labels.trim();
 
@@ -1749,7 +1845,7 @@ export async function listGitLabIssues({
     const res = await client.get(endpoint, { params });
     const rows = Array.isArray(res.data) ? res.data : [];
     const items = rows.map(issue => {
-      const resolvedProject = (projectPath && projectPath.trim()) || extractProjectPath(issue);
+      const resolvedProject = cleanProject || extractProjectPath(issue);
       return {
         id: issue.id,
         iid: issue.iid,
@@ -1775,7 +1871,7 @@ export async function listGitLabIssues({
       pagination: parsePaginationHeaders(res.headers, safePage, safePerPage)
     };
   } catch (err) {
-    throw formatGitLabApiError(err, cleanHost);
+    throw formatGitLabApiError(err, cleanHost, errorContext);
   }
 }
 

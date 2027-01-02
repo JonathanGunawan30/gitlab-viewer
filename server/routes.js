@@ -1,6 +1,7 @@
 import express from 'express';
 import {
   validateGitLabHostUrl,
+  normalizeProjectPath,
   verifyGitLabConnection,
   listGitLabProjects,
   listMergeRequests,
@@ -20,6 +21,7 @@ import {
   getConnectionForUser,
   getDefaultConnection,
   createConnection,
+  updateConnection,
   setDefaultConnection,
   deleteConnection
 } from './connections-store.js';
@@ -28,8 +30,14 @@ import { buildDemoMrPayload } from './demo-data.js';
 export const apiRouter = express.Router();
 
 function sendError(res, err, fallbackStatus = 400) {
-  const status = Number.isInteger(err?.status) ? err.status : fallbackStatus;
-  res.status(status).json({ error: err?.message || 'Request failed.' });
+  const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600
+    ? err.status
+    : fallbackStatus;
+  res.status(status).json({
+    error: err?.message || 'Request failed.',
+    isInsufficientScope: Boolean(err?.isInsufficientScope),
+    gitlabDetail: err?.gitlabDetail || ''
+  });
 }
 
 async function resolveUserConnection(req, res) {
@@ -73,6 +81,7 @@ apiRouter.post('/connections', async (req, res) => {
     const rawHost = String(req.body?.host || 'https://gitlab.com').trim();
     const rawToken = String(req.body?.token || '').trim();
     const rawLabel = String(req.body?.label || '').trim().slice(0, 60);
+    const defaultProject = normalizeProjectPath(String(req.body?.defaultProject || ''));
     const isDefault = Boolean(req.body?.isDefault);
 
     const cleanHost = validateGitLabHostUrl(rawHost);
@@ -81,10 +90,11 @@ apiRouter.post('/connections', async (req, res) => {
       return;
     }
 
-    const verified = await verifyGitLabConnection({ host: cleanHost, token: rawToken });
+    const verified = await verifyGitLabConnection({ host: cleanHost, token: rawToken, defaultProject });
     const connection = await createConnection(req.user.uid, {
       label: rawLabel,
       host: verified.host,
+      defaultProject: verified.defaultProject || defaultProject,
       token: rawToken,
       user: verified.user,
       isDefault
@@ -93,6 +103,26 @@ apiRouter.post('/connections', async (req, res) => {
     res.status(201).json({ connection });
   } catch (err) {
     sendError(res, err, 400);
+  }
+});
+
+apiRouter.patch('/connections/:id', async (req, res) => {
+  try {
+    const updates = {};
+    if (req.body?.label !== undefined) {
+      updates.label = String(req.body.label || '').trim().slice(0, 60);
+    }
+    if (req.body?.defaultProject !== undefined) {
+      updates.defaultProject = normalizeProjectPath(String(req.body.defaultProject || ''));
+    }
+    const updated = await updateConnection(req.user.uid, req.params.id, updates);
+    if (!updated) {
+      res.status(404).json({ error: 'Connection not found.' });
+      return;
+    }
+    res.json({ connection: updated });
+  } catch (err) {
+    sendError(res, err, 500);
   }
 });
 

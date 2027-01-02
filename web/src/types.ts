@@ -17,6 +17,7 @@ export interface GitLabConnection {
   id: string;
   label: string;
   host: string;
+  defaultProject: string;
   gitlabUsername: string;
   gitlabName: string;
   gitlabAvatarUrl: string;

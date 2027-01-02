@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   ExternalLink,
+  FolderGit2,
   GitMerge,
   Loader2,
   MessageSquare,
@@ -10,7 +11,7 @@ import {
   Tag,
   X
 } from 'lucide-react';
-import { fetchIssueDetail, fetchIssues } from '../lib/api';
+import { fetchIssueDetail, fetchIssues, updateConnection } from '../lib/api';
 import { RichMarkdown } from '../components/RichMarkdown';
 import { formatRelativeTime, getStateBadgeClass, getStateLabel } from '../lib/format';
 import type {
@@ -27,6 +28,7 @@ interface IssuesExplorerProps {
   projects: GitLabProject[];
   onOpenMr: (target: ActiveMrTarget) => void;
   onOpenSettings: () => void;
+  onConnectionsChanged: () => Promise<void>;
   isSignedIn: boolean;
   onRequireSignIn: () => Promise<boolean>;
 }
@@ -36,12 +38,14 @@ export function IssuesExplorer({
   projects,
   onOpenMr,
   onOpenSettings,
+  onConnectionsChanged,
   isSignedIn,
   onRequireSignIn
 }: IssuesExplorerProps) {
   const [stateFilter, setStateFilter] = useState<'opened' | 'closed' | 'all'>('opened');
   const [scope, setScope] = useState<'all' | 'assigned_to_me' | 'created_by_me'>('all');
-  const [projectPath, setProjectPath] = useState('');
+  const [projectInput, setProjectInput] = useState(activeConnection?.defaultProject || '');
+  const [projectPath, setProjectPath] = useState(activeConnection?.defaultProject || '');
   const [groupPath, setGroupPath] = useState('');
   const [labels, setLabels] = useState('');
   const [search, setSearch] = useState('');
@@ -51,14 +55,25 @@ export function IssuesExplorer({
   const [pagination, setPagination] = useState<PaginationMeta | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
+  const [quickProject, setQuickProject] = useState('');
+  const [savingDefault, setSavingDefault] = useState(false);
 
   const [selectedIssue, setSelectedIssue] = useState<IssueDetailPayload | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  useEffect(() => {
+    const def = activeConnection?.defaultProject || '';
+    setProjectPath(def);
+    setProjectInput(def);
+    setPage(1);
+  }, [activeConnection?.id, activeConnection?.defaultProject]);
 
   const loadIssues = useCallback(async () => {
     if (!activeConnection) return;
     setLoading(true);
     setError(null);
+    setErrorStatus(null);
     try {
       const res = await fetchIssues({
         connectionId: activeConnection.id,
@@ -74,7 +89,9 @@ export function IssuesExplorer({
       setItems(res.items);
       setPagination(res.pagination);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load issues.');
+      const e = err as Error & { status?: number };
+      setError(e.message || 'Failed to load issues.');
+      setErrorStatus(e.status || null);
     } finally {
       setLoading(false);
     }
@@ -83,6 +100,33 @@ export function IssuesExplorer({
   useEffect(() => {
     loadIssues();
   }, [loadIssues]);
+
+  const handleApplyProject = (e?: FormEvent) => {
+    e?.preventDefault();
+    setProjectPath(projectInput.trim());
+    setPage(1);
+  };
+
+  const handleQuickProjectFix = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!activeConnection || !quickProject.trim()) return;
+    setSavingDefault(true);
+    try {
+      const updated = await updateConnection(activeConnection.id, {
+        defaultProject: quickProject.trim()
+      });
+      const resolved = updated.defaultProject || quickProject.trim();
+      setProjectInput(resolved);
+      setProjectPath(resolved);
+      setQuickProject('');
+      setPage(1);
+      await onConnectionsChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save default project.');
+    } finally {
+      setSavingDefault(false);
+    }
+  };
 
   const openDetail = async (issue: IssueListItem) => {
     if (!activeConnection || !issue.projectPath) return;
@@ -134,6 +178,9 @@ export function IssuesExplorer({
       </div>
     );
   }
+
+  const showProjectQuickFix =
+    (errorStatus === 403 || /403\s+Forbidden/i.test(error || '')) && !projectPath.trim();
 
   return (
     <div className="flex h-full min-h-0">
@@ -199,21 +246,22 @@ export function IssuesExplorer({
               <option value="created_by_me">Created by Me</option>
             </select>
 
-            <select
-              value={projectPath}
-              onChange={(e) => {
-                setProjectPath(e.target.value);
-                setPage(1);
-              }}
-              className="rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-1.5 text-xs text-[#f0f6fc]"
-            >
-              <option value="">All Projects</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.pathWithNamespace}>
-                  {p.pathWithNamespace}
-                </option>
-              ))}
-            </select>
+            <form onSubmit={handleApplyProject} className="flex gap-1">
+              <input
+                type="text"
+                list="issue-project-options"
+                value={projectInput}
+                onChange={(e) => setProjectInput(e.target.value)}
+                onBlur={() => handleApplyProject()}
+                placeholder="Project: group/repo"
+                className="min-w-0 flex-1 rounded-md border border-[#30363d] bg-[#090d13] px-2 py-1.5 font-mono text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+              />
+              <datalist id="issue-project-options">
+                {projects.map((p) => (
+                  <option key={p.id} value={p.pathWithNamespace} />
+                ))}
+              </datalist>
+            </form>
 
             <div className="flex gap-1.5">
               <input
@@ -243,8 +291,40 @@ export function IssuesExplorer({
         {/* List */}
         <div className="flex-1 overflow-y-auto p-4">
           {error && (
-            <div role="alert" className="mb-3 rounded-md border border-[#f85149]/40 bg-[#f85149]/10 px-3 py-2 text-xs text-[#f85149]">
-              {error}
+            <div role="alert" className="mb-3 space-y-3 rounded-md border border-[#f85149]/40 bg-[#f85149]/10 px-4 py-3 text-xs text-[#f85149]">
+              <div className="whitespace-pre-line">{error}</div>
+              {showProjectQuickFix && (
+                <div className="space-y-2 rounded-md border border-[#30363d] bg-[#0d1117] p-3 text-[#c9d1d9]">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#f0f6fc]">
+                    <FolderGit2 className="h-3.5 w-3.5 text-[#58a6ff]" />
+                    <span>Project-Scoped Token Quick Fix</span>
+                  </div>
+                  <p className="text-[11px] text-[#8b949e]">
+                    Enter your project path (or paste a GitLab project/issue URL) to load its Issues directly and save it as your default project.
+                  </p>
+                  <form onSubmit={handleQuickProjectFix} className="flex flex-wrap gap-2">
+                    <input
+                      type="text"
+                      required
+                      value={quickProject}
+                      onChange={(e) => setQuickProject(e.target.value)}
+                      placeholder="group/project or https://gitlab.com/group/project"
+                      className="min-w-[220px] flex-1 rounded-md border border-[#30363d] bg-[#090d13] px-2.5 py-1.5 font-mono text-xs text-[#f0f6fc] placeholder-[#6e7681] focus:border-[#58a6ff] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingDefault}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-[#1f6feb] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#388bfd] disabled:opacity-60"
+                    >
+                      {savingDefault && <Loader2 className="h-3 w-3 animate-spin" />}
+                      <span>Load Project &amp; Save Default</span>
+                    </button>
+                  </form>
+                  <p className="text-[11px] text-[#8b949e]">
+                    Required scopes: Classic PAT needs <code className="rounded bg-[#161b22] px-1 text-[#c9d1d9]">read_api</code>; Fine-Grained PAT needs Project <strong>Issue: Read</strong>.
+                  </p>
+                </div>
+              )}
             </div>
           )}
 

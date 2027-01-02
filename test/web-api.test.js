@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {
   validateGitLabHostUrl,
+  normalizeProjectPath,
+  formatGitLabApiError,
+  verifyGitLabConnection,
   computePerFileDiffHashes,
   rewriteMarkdownImagesForProxy,
   listMergeRequests,
@@ -53,6 +56,42 @@ describe('Web API: SSRF validation', () => {
   });
 });
 
+describe('Web API: normalizeProjectPath & formatGitLabApiError', () => {
+  test('normalizes plain paths, subgroups, short refs, and GitLab URLs', () => {
+    assert.equal(normalizeProjectPath('org/repo'), 'org/repo');
+    assert.equal(normalizeProjectPath('org/sub/repo.git'), 'org/sub/repo');
+    assert.equal(normalizeProjectPath('org/repo!42'), 'org/repo');
+    assert.equal(normalizeProjectPath('org/repo#18'), 'org/repo');
+    assert.equal(normalizeProjectPath('https://gitlab.com/org/sub/repo/-/merge_requests/42'), 'org/sub/repo');
+    assert.equal(normalizeProjectPath('https://gitlab.com/org/repo/-/issues/9'), 'org/repo');
+    assert.equal(normalizeProjectPath('https://gitlab.com/org/repo/'), 'org/repo');
+    assert.equal(normalizeProjectPath('../etc/passwd'), '');
+    assert.equal(normalizeProjectPath(''), '');
+  });
+
+  test('attaches status, gitlabDetail, and isInsufficientScope on 403 errors', () => {
+    const err = formatGitLabApiError(
+      {
+        response: {
+          status: 403,
+          data: {
+            error: 'insufficient_scope',
+            error_description: 'The request requires higher privileges.',
+            scope: 'read_api'
+          }
+        }
+      },
+      'https://gitlab.com',
+      'global_mrs'
+    );
+    assert.equal(err.status, 403);
+    assert.equal(err.isInsufficientScope, true);
+    assert.match(err.gitlabDetail, /insufficient_scope/);
+    assert.match(err.message, /Project Path/);
+    assert.match(err.message, /read_api/);
+  });
+});
+
 describe('Web API: diff hashes & proxy image rewriting', () => {
   test('computePerFileDiffHashes produces stable per-file hashes and detects changes', () => {
     const diffA = [
@@ -92,18 +131,23 @@ describe('Web API: diff hashes & proxy image rewriting', () => {
   });
 });
 
-describe('Web API: MR listing, ETag snapshots, Issues listing & upload guard', () => {
-  test('lists MRs with filters, supports 304 Not Modified snapshots, and lists issues', async () => {
+describe('Web API: MR listing, project-scoped token fallback, ETag snapshots, Issues & upload guard', () => {
+  test('lists MRs with filters, omits scope=all on project endpoint, verifies project token fallback, supports 304 snapshots, and lists issues', async () => {
     const origNoProxy = process.env.NO_PROXY;
     const origNoProxyLower = process.env.no_proxy;
     process.env.NO_PROXY = '127.0.0.1,localhost';
     process.env.no_proxy = '127.0.0.1,localhost';
 
-    let seenMrQuery = '';
+    const seenQueries = [];
     const srv = await createMockServer((req, res) => {
       const u = new URL(req.url, 'http://127.0.0.1');
+      if (u.pathname === '/api/v4/user') {
+        res.writeHead(403, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: 'insufficient_scope', scope: 'read_user' }));
+        return;
+      }
       if (u.pathname === '/api/v4/projects/org%2Frepo/merge_requests') {
-        seenMrQuery = u.search;
+        seenQueries.push(u.search);
         res.writeHead(200, {
           'Content-Type': 'application/json',
           'x-page': '1',
@@ -162,6 +206,28 @@ describe('Web API: MR listing, ETag snapshots, Issues listing & upload guard', (
     });
 
     try {
+      // verifyGitLabConnection falls back to project MR check when /user returns 403
+      const verified = await verifyGitLabConnection({
+        host: srv.url,
+        token: 'glpat-project-scoped',
+        defaultProject: 'https://gitlab.example.com/org/repo/-/merge_requests/7'
+      });
+      assert.equal(verified.defaultProject, 'org/repo');
+      assert.equal(verified.user.username, 'project-token');
+
+      // scope=all is omitted on project-scoped MR endpoint
+      seenQueries.length = 0;
+      await listMergeRequests({
+        host: srv.url,
+        token: 'glpat-test',
+        projectPath: 'org/repo',
+        state: 'opened',
+        scope: 'all'
+      });
+      assert.doesNotMatch(seenQueries[0], /scope=all/);
+
+      // explicit scope is still sent when not 'all'
+      seenQueries.length = 0;
       const mrs = await listMergeRequests({
         host: srv.url,
         token: 'glpat-test',
@@ -173,9 +239,9 @@ describe('Web API: MR listing, ETag snapshots, Issues listing & upload guard', (
       assert.equal(mrs.items.length, 1);
       assert.equal(mrs.items[0].reference, 'org/repo!7');
       assert.equal(mrs.items[0].state, 'merged');
-      assert.match(seenMrQuery, /state=merged/);
-      assert.match(seenMrQuery, /scope=assigned_to_me/);
-      assert.match(seenMrQuery, /wip=no/);
+      assert.match(seenQueries[0], /state=merged/);
+      assert.match(seenQueries[0], /scope=assigned_to_me/);
+      assert.match(seenQueries[0], /wip=no/);
 
       const snap1 = await fetchMergeRequestSnapshot({
         host: srv.url,
